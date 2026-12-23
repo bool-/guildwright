@@ -34,7 +34,7 @@ import type { Args, FormValues } from '#core/args';
 import { permissionRef } from '#core/policy';
 import type { FormSpec, View } from '#core/view';
 import { fakeAudit, fakeRecordingLogger, fakeRepoSet, fakeRepos, fakeScopedByKey, fakeSecrets, type FakeAudit, type FakeSecrets } from '#testing/fakes';
-import type { SecretsPort } from '#core/ports';
+import type { ReposPort, SecretsPort } from '#core/ports';
 import { createEventBus } from '#core/events';
 import credentialsModule from '#modules/credentials/module';
 import { userEnvironmentName } from '#core/ports/secrets';
@@ -774,7 +774,7 @@ test('THE HONESTY LINE: the /credentials set modal says who can use the credenti
 const OTHER_GUILD = '333333333333333333';
 const CHANNEL = '444444444444444444';
 
-function multi(defaultKey: 'main' | null = 'main', links: Readonly<Record<string, string>> = {}) {
+function multi(defaultKey: 'main' | null = 'main', links: Readonly<Record<string, string>> = {}, builderAccess?: ReposPort['builderAccess']) {
   const set = fakeRepoSet([
     { key: 'main', owner: 'acme', repo: 'bot-modules', isDefault: defaultKey === 'main' },
     { key: 'events', owner: 'acme', repo: 'events-modules', isDefault: false },
@@ -784,7 +784,7 @@ function multi(defaultKey: 'main' | null = 'main', links: Readonly<Record<string
   const main = fakeSecrets();
   const events = fakeSecrets();
   const audit = fakeAudit();
-  const repos = fakeRepos(set, (g) => table.get(g) ?? null);
+  const repos = fakeRepos(set, (g) => table.get(g) ?? null, builderAccess);
   const scoped = fakeScopedByKey<SecretsPort>(set, { main, events });
   const svc = new CredentialService(repos, scoped, audit);
   return { set, table, main, events, audit, repos, scoped, svc };
@@ -929,6 +929,21 @@ test('SERVER B, unlinked, on a bot with no default: set, status and clear are re
     assert.equal(e.nextStep, 'Ask the bot operator to run /repo use in this server.');
   }
   assert.equal(writesIn(m.main, m.events) + m.main.cleared.length + m.events.cleared.length, 0, 'nothing written or cleared anywhere');
+});
+
+test('A SERVER BUILDS ARE NOT TURNED ON FOR: nothing can be stored from it, but status and clear still work', async () => {
+  const m = multi('main', {}, () => ({ allowed: false }));
+  const opened = errorOf(await openSet(m.svc, GUILD));
+  assert.equal(opened.code, 'conflict.builder_guild');
+  assert.match(opened.nextStep, new RegExp(`add ${GUILD} to BUILDER_GUILD_IDS`, 'u'));
+
+  // A modal opened while the server was still allowed: the submission asks again.
+  const form = formOf(await openSet(multi('main').svc, GUILD));
+  assert.equal(errorOf(await submitSet(m.svc, form, GUILD, OAUTH)).code, 'conflict.builder_guild');
+  assert.equal(writesIn(m.main, m.events), 0, 'no environment was written into the operator\'s repository');
+
+  assert.equal((await command(m.svc, 'credentials status').handle(invocationIn(GUILD))).kind, 'view');
+  assert.equal((await command(m.svc, 'credentials clear').handle(invocationIn(GUILD))).kind, 'view', 'forgetting a key is never refused');
 });
 
 test('A SERVER LINKED TO A REMOVED REPOSITORY is refused with the stale sentence - never handed to the default', async () => {

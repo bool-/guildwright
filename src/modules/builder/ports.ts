@@ -38,6 +38,8 @@ import type { Result } from '#core/result';
 import { Err, Ok } from '#core/result';
 import type { BuildsPort, IssuesPort, RepoRef, RepoScoped, ReposPort } from '#core/ports';
 import { DEFAULT_REPO_KEY, repoFullName } from '#core/ports';
+import { builderGuildNotAllowedError } from '#core/ports/repos';
+import { toGuildId } from '#core/ids';
 import type { GuildId } from '#core/ids';
 import type { BuildState } from '#modules/builder/rows';
 
@@ -51,7 +53,7 @@ import type { BuildState } from '#modules/builder/rows';
  * shapes so a call site that needs only `close` can say so (`history.ts`).
  */
 export interface GithubScopes<I, B> {
-  readonly repos: Pick<ReposPort, 'target' | 'byKey' | 'all'>;
+  readonly repos: Pick<ReposPort, 'target' | 'byKey' | 'all' | 'builderAccess'>;
   readonly issues: RepoScoped<I>;
   readonly builds: RepoScoped<B>;
 }
@@ -103,6 +105,21 @@ export function requestRepositoryGoneError(key: string): AppError {
     `This request was filed in the repository ${key}, which this bot is no longer configured for.`,
     `Ask the bot operator to add ${key} back to GITHUB_REPOS_JSON, or open a new request with /request new.`,
   );
+}
+
+/**
+ * MAY THIS SERVER BUILD? The operator's allow-list, asked on every path that files, funds, approves
+ * or dispatches a build - and once more by the dispatch pass itself, so a path that forgot to ask
+ * still cannot spend. `null` when it may.
+ *
+ * NOT asked by reject, cancel, withdraw, expiry or the poll of a run already dispatched: those end
+ * or report work, and a server taken off the list must still be able to clean up after itself.
+ *
+ * Takes the id as text because a row stores it as text; one that is not an id is refused.
+ */
+export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess'> }, guildId: string): AppError | null {
+  const id = toGuildId(guildId);
+  return id.ok && ports.repos.builderAccess(id.value).allowed ? null : builderGuildNotAllowedError(guildId);
 }
 
 /** `.at()` on both ports, for one ref. */

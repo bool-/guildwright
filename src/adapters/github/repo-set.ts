@@ -42,8 +42,10 @@ import {
   createRepoSet,
   createReposPort,
   noActivity,
+  noBuilderGuild,
   noGuildMapping,
   repoScoped,
+  type BuilderGuildAccess,
   type RepoActivityReport,
   type RepoRef,
   type RepoScoped,
@@ -86,6 +88,8 @@ export interface GithubRepoSetInput {
    * late-bound because the modules install after this set exists. Left out: nothing reports.
    */
   readonly activity?: () => readonly RepoActivityReport[];
+  /** Which guilds may build. The composition root passes `builderGuildAccess(...)`; left out, none. */
+  readonly builderAccess?: (guildId: GuildId) => BuilderGuildAccess;
 }
 
 /** One repository of the set, with its adapter. */
@@ -196,7 +200,7 @@ export async function createGithubRepoSet(input: GithubRepoSetInput): Promise<Re
 
   return Ok({
     set,
-    repos: createReposPort(set, input.guildMapping ?? noGuildMapping, input.activity ?? noActivity),
+    repos: createReposPort(set, input.guildMapping ?? noGuildMapping, input.activity ?? noActivity, input.builderAccess ?? noBuilderGuild),
     adapters,
     issues: repoScoped(adapters.map((a) => [a.ref, a.adapter.issues] as const)),
     builds: repoScoped(adapters.map((a) => [a.ref, a.adapter.builds] as const)),

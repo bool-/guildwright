@@ -65,6 +65,7 @@ export {
 } from '#core/ports/secrets';
 export type { DiscordPermission } from '#core/permissions';
 export type {
+  BuilderGuildAccess,
   GuildRepoTarget,
   RepoActivity,
   RepoActivityReport,
@@ -76,7 +77,7 @@ export type {
   Repos,
   ReposPort,
 } from '#core/ports/repos';
-export { DEFAULT_REPO_KEY, REPO_KEY_PATTERN, REPO_TARGET_SETTING, isRepoKey, readRepoTarget, repoFullName, repoTargetValue } from '#core/ports/repos';
+export { DEFAULT_REPO_KEY, REPO_KEY_PATTERN, REPO_TARGET_SETTING, isRepoKey, readRepoLinkAuthor, readRepoTarget, repoFullName, repoTargetValue } from '#core/ports/repos';
 
 // ---------------------------------------------------------------------------------------
 // Clock

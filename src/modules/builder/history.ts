@@ -93,6 +93,7 @@ import {
   type CancelledRun,
 } from '#modules/builder/cards';
 import {
+  builderGuildRefusal,
   githubForRow,
   repositoryLabel,
   reopenIssue,
@@ -526,6 +527,8 @@ function retryCommand(deps: HistoryDeps): CommandSpec {
       if (!found.ok) return { kind: 'fail', error: found.error };
       const row = found.value;
 
+      const refused = builderGuildRefusal(deps.ports, row.guildId);
+      if (refused !== null) return { kind: 'fail', error: refused };
       const retryable = retryableState(row);
       if (!retryable.ok) return { kind: 'fail', error: retryable.error };
 
@@ -646,6 +649,8 @@ function reviseCommand(deps: HistoryDeps): CommandSpec {
       if (!found.ok) return { kind: 'fail', error: found.error };
       const row = found.value;
 
+      const refused = builderGuildRefusal(deps.ports, row.guildId);
+      if (refused !== null) return { kind: 'fail', error: refused };
       if (row.requesterId !== inv.actor.userId) {
         return {
           kind: 'fail',

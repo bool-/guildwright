@@ -29,7 +29,7 @@ import { openSqlite } from '#adapters/sqlite/db';
 import { newApprovalId, newCardNonce, newFenceNonce, newRequestId, type RequestId } from '#core/ids';
 import type { BuildsPort, IssuesPort, PrRef, RunStatus } from '#core/ports';
 import type { CancelsRuns, ReopensIssues } from '#modules/builder/module';
-import type { RepoSet } from '#core/ports/repos';
+import type { BuilderGuildAccess, RepoSet } from '#core/ports/repos';
 import type { SurfaceRef, View, ViewNode } from '#core/view';
 import { parseHttpsUrl, renderSafeMarkdown, toEnum, userTextForTest } from '#core/text';
 import { toChannelId, toGuildId, toUserId, type ChannelId, type GuildId, type UserId } from '#core/ids';
@@ -150,6 +150,8 @@ export function harness(
    * or null. Read on every call, so a test can re-link a guild mid-build. Omitted: nothing mapped.
    */
   mapping: ((guildId: GuildId) => string | null) | null = null,
+  /** Which servers may build. Read on every call. Omitted: every server, as `fakeRepos` has it. */
+  builderAccess?: (guildId: GuildId) => BuilderGuildAccess,
 ): Harness {
   const opened = openSqlite(':memory:');
   assert.ok(opened.ok, 'the in-memory database must open');
@@ -192,8 +194,9 @@ export function harness(
   bus.on('builder.pr_opened', (e) => void prOpened.push({ requestId: e.requestId, prUrl: e.prUrl }));
 
   const neighbours: Record<string, { issues: FakeIssues; builds: FakeBuilds }> = {};
-  let github: ReturnType<typeof oneRepoPorts> = oneRepoPorts({ issues, builds });
-  if (mapping !== null) github = { ...github, repos: fakeRepos(fakeRepoSet(), mapping) };
+  const oneRepo = fakeRepoSet();
+  let github: ReturnType<typeof oneRepoPorts> = oneRepoPorts({ issues, builds }, oneRepo);
+  if (mapping !== null || builderAccess !== undefined) github = { ...github, repos: fakeRepos(oneRepo, mapping ?? undefined, builderAccess) };
   if (repoSet !== null) {
     const issuesBy: Record<string, IssuesPort> = {};
     const buildsBy: Record<string, BuildsPort> = {};
@@ -211,7 +214,7 @@ export function harness(
     }
     github = {
       ...github,
-      repos: mapping === null ? fakeRepos(repoSet) : fakeRepos(repoSet, mapping),
+      repos: fakeRepos(repoSet, mapping ?? undefined, builderAccess),
       issues: fakeScopedByKey(repoSet, issuesBy),
       builds: fakeScopedByKey(repoSet, buildsBy),
     };

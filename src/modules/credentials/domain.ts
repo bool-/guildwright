@@ -42,7 +42,7 @@ import { toEnum, toMarkdown, toSecret, type UserText } from '#core/text';
 import { MAX_AUTOCOMPLETE_CHOICES, type AutocompleteChoice } from '#core/module';
 import type { GuildId, UserId } from '#core/ids';
 import type { Audit } from '#core/ports/audit';
-import { repoFullName, type RepoRef, type RepoScoped, type ReposPort } from '#core/ports/repos';
+import { builderGuildNotAllowedError, repoFullName, type RepoRef, type RepoScoped, type ReposPort } from '#core/ports/repos';
 import {
   classifyCredential,
   toSecretName,
@@ -229,7 +229,7 @@ export class RepositoryCredentials {
 // never built in widens its exposure for no request they made.
 
 /** The part of `ReposPort` this module reads. Synchronous, so `set` can resolve before its modal. */
-export type CredentialRepos = Pick<ReposPort, 'all' | 'target' | 'byKey'>;
+export type CredentialRepos = Pick<ReposPort, 'all' | 'target' | 'byKey' | 'builderAccess'>;
 
 /** A repository as the views print it. Configuration, never user text. */
 export interface RepoLabel {
@@ -426,12 +426,18 @@ export class CredentialService {
     return repo === null ? Err(unknownRepoChoiceError(this.keys())) : Ok({ repo, inServer: false });
   }
 
-  /** A server: its repository; a key naming another one is refused with `mismatch`. */
+  /**
+   * A server a credential is about to be STORED from: its repository; a key naming another one is
+   * refused with `mismatch`, and so is a server builds are not turned on for - a credential stored
+   * from it could pay for nothing, and storing it writes an environment into the operator's
+   * repository. `status` and `clear` do not come through here: forgetting a key always works.
+   */
   private serverTarget(
     guildId: GuildId,
     key: string | null,
     mismatch: (server: RepoRef) => AppError,
   ): Result<CredentialTarget, AppError> {
+    if (!this.repos.builderAccess(guildId).allowed) return Err(builderGuildNotAllowedError(guildId));
     const server = this.serverRepo(guildId);
     if (!server.ok) return server;
     if (key !== null && key !== server.value.key) return Err(mismatch(server.value));

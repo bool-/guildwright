@@ -35,13 +35,18 @@
  * other, and the `db` port mints only the caller's own tables. So a module that holds work in a
  * repository reports it through `ModuleHandle.repoActivity`, and the composition root hands the
  * reports to this port.
+ *
+ * WHERE BUILDS MAY START AT ALL: `builderAccess(guildId)`, a separate question from "which
+ * repository". A guild with no link still RESOLVES to the default repository, but anybody who can
+ * invite the bot can create such a guild, so resolving is not permission to build. Only the
+ * operator's own configuration is (see `builderGuildAccess`).
  */
 
 import type { Result } from '#core/result';
 import { Err, Ok } from '#core/result';
 import type { AppError } from '#core/errors';
 import { errors } from '#core/errors';
-import type { GuildId } from '#core/ids';
+import type { GuildId, UserId } from '#core/ids';
 import type { JsonObject } from '#core/json';
 
 // ---------------------------------------------------------------------------------------
@@ -175,6 +180,15 @@ export type GuildRepoTarget =
   | { readonly kind: 'none' };
 
 /**
+ * Whether builds may be started from one guild, and which piece of the OPERATOR's configuration
+ * says so: the static list (`BUILDER_GUILD_IDS`, `DISCORD_DEV_GUILD_ID`), or a `/repo use` link
+ * the application owner made.
+ */
+export type BuilderGuildAccess =
+  | { readonly allowed: true; readonly via: 'configured' | 'operator-link' }
+  | { readonly allowed: false };
+
+/**
  * What ONE module reports about its work in the repository set, for `/repo show` and the
  * `/repo clear` refusal. Synchronous and request-free, like every method of this port: a module
  * answers from its own database, never from GitHub.
@@ -212,6 +226,11 @@ export interface ReposPort {
   resolve(guildId: GuildId): RepoRef | null;
   /** `resolve`, with the reason: which arm of the routing rule answered. */
   target(guildId: GuildId): GuildRepoTarget;
+  /**
+   * May builds be started from this guild? Asked before anything that files, funds, approves or
+   * dispatches a build. `target` answering a repository does NOT imply yes.
+   */
+  builderAccess(guildId: GuildId): BuilderGuildAccess;
   /** Re-validate a persisted key: the ref of this process's set, or null if it is not configured. */
   byKey(key: string): RepoRef | null;
   /** What every installed module that holds work in a repository reports. Empty before install. */
@@ -230,11 +249,15 @@ export type Repos = ReposPort;
  *
  * `activity` is late-bound: the port exists before the modules that report through it are
  * installed, so the composition root passes a function over the installed set.
+ *
+ * `builderAccess` DEFAULTS TO REFUSING EVERY GUILD: a caller that forgets to wire the operator's
+ * allow-list gets a bot that builds nowhere, not one that builds for whoever invites it.
  */
 export function createReposPort(
   set: RepoSet,
   mapping: (guildId: GuildId) => string | null = noGuildMapping,
   activity: () => readonly RepoActivityReport[] = noActivity,
+  builderAccess: (guildId: GuildId) => BuilderGuildAccess = noBuilderGuild,
 ): ReposPort {
   const target = (guildId: GuildId): GuildRepoTarget => {
     const mapped = mapping(guildId);
@@ -251,6 +274,7 @@ export function createReposPort(
       return t.kind === 'mapped' || t.kind === 'default' ? t.repo : null;
     },
     target,
+    builderAccess: (guildId) => builderAccess(guildId),
     byKey: (key) => set.byKey(key),
     activity: () => activity(),
   };
@@ -259,6 +283,11 @@ export function createReposPort(
 /** No guild is mapped to anything: every guild resolves to the default repository. */
 export function noGuildMapping(): string | null {
   return null;
+}
+
+/** No guild may build: the fail-closed default of `createReposPort`. */
+export function noBuilderGuild(): BuilderGuildAccess {
+  return { allowed: false };
 }
 
 /** Nothing reports activity: the answer before any module is installed, and in tools. */
@@ -272,7 +301,9 @@ export function noActivity(): readonly RepoActivityReport[] {
 
 /**
  * The settings key, spelled ONCE: the `repos` module writes it and the composition root reads it.
- * Scope `guild`; value `{ "key": "<repository key>" }`.
+ * Scope `guild`; value `{ "key": "<repository key>", "linkedBy": "<user id>" }`. `linkedBy` is who
+ * ran `/repo use`; a link written before it existed was given one by core migration 0003, from
+ * the audit log, or has none.
  */
 export const REPO_TARGET_SETTING = 'repo.target';
 
@@ -294,14 +325,68 @@ export function readRepoTarget(settings: SettingsReader, guildId: GuildId): stri
   return typeof key === 'string' && isRepoKey(key) ? key : null;
 }
 
-/** The value `/repo use` stores. */
-export function repoTargetValue(repo: RepoRef): JsonObject {
-  return { key: repo.key };
+/** The value `/repo use` stores: the repository, and who linked it. */
+export function repoTargetValue(repo: RepoRef, linkedBy: UserId): JsonObject {
+  return { key: repo.key, linkedBy };
+}
+
+/** Who made this guild's link, or null when it has none or the row does not say. */
+export function readRepoLinkAuthor(settings: SettingsReader, guildId: GuildId): string | null {
+  if (readRepoTarget(settings, guildId) === null) return null;
+  const by = settings.get(guildId, REPO_TARGET_SETTING)?.['linkedBy'];
+  return typeof by === 'string' ? by : null;
 }
 
 /** The mapping function `createReposPort` takes, over the settings port. */
 export function repoTargetReader(settings: SettingsReader): (guildId: GuildId) => string | null {
   return (guildId) => readRepoTarget(settings, guildId);
+}
+
+// ---------------------------------------------------------------------------------------
+// Which guilds may build
+// ---------------------------------------------------------------------------------------
+
+/**
+ * THE BUILDER'S GUILD ALLOW-LIST, as the function `createReposPort` takes.
+ *
+ * WHAT IT CLOSES. Every per-guild permission bottoms out in "has Manage Server in THIS server":
+ * that is who may run `/access grant`, and `/access grant` can hand out any declared key,
+ * `builder.approve` and `repos.manage` included. In a server somebody else created they hold
+ * Manage Server, so without this check inviting the bot was enough to file a request, approve it
+ * from a second account, and run a prompt of their choosing against the operator's repository.
+ *
+ * SO ONLY TWO THINGS COUNT, and a server manager can produce neither:
+ *
+ *  - `configured`: the guild id is in the bot's own environment;
+ *  - `operator-link`: the guild's `/repo use` link was made by the application owner. A link made
+ *    by anybody else still routes requests, but it does NOT allow them - `repos.manage` is
+ *    grantable by a server manager, so counting it would reopen the same hole one command later.
+ */
+export function builderGuildAccess(input: {
+  readonly configuredGuildIds: readonly string[];
+  readonly operatorId: string;
+  readonly settings: SettingsReader;
+}): (guildId: GuildId) => BuilderGuildAccess {
+  const configured = new Set(input.configuredGuildIds);
+  return (guildId) => {
+    if (configured.has(guildId)) return { allowed: true, via: 'configured' };
+    if (readRepoLinkAuthor(input.settings, guildId) === input.operatorId) return { allowed: true, via: 'operator-link' };
+    return { allowed: false };
+  };
+}
+
+/** What a server that may not build is told to do. Shared by the refusal and `/repo`'s views. */
+export function builderGuildNextStep(guildId: string): string {
+  return `Ask the bot operator to add ${guildId} to BUILDER_GUILD_IDS and restart the bot, or to run /repo use in this server themselves.`;
+}
+
+/**
+ * The refusal for a guild the operator has not allowed. A `conflict` and not a `config` error:
+ * `userMessage` replaces every config error with one fixed sentence, and this one is only useful
+ * if the person reading it learns what to set.
+ */
+export function builderGuildNotAllowedError(guildId: string): AppError {
+  return errors.conflict('builder_guild', 'Builds are not turned on for this server.', builderGuildNextStep(guildId), 'guild-not-allowed');
 }
 
 // ---------------------------------------------------------------------------------------
