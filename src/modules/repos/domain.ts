@@ -22,6 +22,7 @@ import { MAX_AUTOCOMPLETE_CHOICES, type AutocompleteChoice } from '#core/module'
 import type { GuildId, UserId } from '#core/ids';
 import {
   REPO_TARGET_SETTING,
+  readRepoLinkAuthor,
   readRepoTarget,
   repoFullName,
   repoTargetValue,
@@ -55,6 +56,8 @@ export interface UseOutcome {
   readonly repo: RepoLabel;
   readonly from: string | null;
   readonly changed: boolean;
+  /** The guild id when builds are still NOT turned on here (`ReposPort.builderAccess`), else null. */
+  readonly buildsOffIn: string | null;
 }
 
 /** What `/repo clear` did. `fallback` is where the guild's new requests land now, if anywhere. */
@@ -62,6 +65,8 @@ export interface ClearOutcome {
   readonly from: string | null;
   readonly changed: boolean;
   readonly fallback: RepoLabel | null;
+  /** As for `UseOutcome`: clearing the operator's own link can turn builds off. */
+  readonly buildsOffIn: string | null;
 }
 
 /** One installed module's line about the guild's repository. */
@@ -82,6 +87,8 @@ export interface RepoOverview {
   readonly activity: readonly ActivityLine[];
   /** This guild's own requests still in flight, in any repository. */
   readonly guildInFlight: number;
+  /** As for `UseOutcome`. */
+  readonly buildsOffIn: string | null;
   /** The configured keys, default first. Keys only: other repositories' names are not this guild's business. */
   readonly configured: readonly { readonly key: string; readonly isDefault: boolean }[];
 }
@@ -138,16 +145,25 @@ export class RepoRoutingService {
     return out;
   }
 
-  /** `/repo use key:<key>`: link this guild to a configured repository (RFC-001 7.2). */
-  use(input: { readonly guildId: GuildId; readonly key: UserText; readonly actorId: UserId }): Result<UseOutcome, AppError> {
+  /**
+   * `/repo use key:<key>`: link this guild to a configured repository (RFC-001 7.2).
+   *
+   * THE LINK REMEMBERS WHO MADE IT, because the application owner's own link is also what turns
+   * builds on here (`builderGuildAccess`). So the owner repeating somebody else's link is a change
+   * - it adopts the link - while anybody else repeating one changes nothing.
+   */
+  use(input: { readonly guildId: GuildId; readonly key: UserText; readonly actorId: UserId; readonly isOperator: boolean }): Result<UseOutcome, AppError> {
     const chosen = toEnum(input.key, this.keys());
     const repo = chosen.ok ? this.repos.byKey(chosen.value) : null;
     if (repo === null) return Err(errors.validation('key', UNKNOWN_REPO_DETAIL, UNKNOWN_REPO_NEXT_STEP));
 
     const from = readRepoTarget(this.settings, input.guildId);
-    if (from === repo.key) return Ok({ repo: labelOf(repo), from, changed: false });
+    const adopts = input.isOperator && readRepoLinkAuthor(this.settings, input.guildId) !== input.actorId;
+    if (from === repo.key && !adopts) {
+      return Ok({ repo: labelOf(repo), from, changed: false, buildsOffIn: this.buildsOffIn(input.guildId) });
+    }
 
-    this.settings.set(input.guildId, REPO_TARGET_SETTING, repoTargetValue(repo));
+    this.settings.set(input.guildId, REPO_TARGET_SETTING, repoTargetValue(repo, input.actorId));
     // RFC-001 7.2: audited as `repos.use` with `{ guildId, from, to }`.
     this.audit.record({
       action: 'repos.use',
@@ -155,7 +171,7 @@ export class RepoRoutingService {
       guildId: input.guildId,
       detail: { guildId: input.guildId, from, to: repo.key },
     });
-    return Ok({ repo: labelOf(repo), from, changed: true });
+    return Ok({ repo: labelOf(repo), from, changed: true, buildsOffIn: this.buildsOffIn(input.guildId) });
   }
 
   /**
@@ -169,7 +185,7 @@ export class RepoRoutingService {
   clear(input: { readonly guildId: GuildId; readonly actorId: UserId }): Result<ClearOutcome, AppError> {
     // The RAW row, not `readRepoTarget`: an unparseable value is still something to clear.
     if (this.settings.get(input.guildId, REPO_TARGET_SETTING) === undefined) {
-      return Ok({ from: null, changed: false, fallback: this.fallbackLabel(input.guildId) });
+      return Ok({ from: null, changed: false, fallback: this.fallbackLabel(input.guildId), buildsOffIn: this.buildsOffIn(input.guildId) });
     }
     const inFlight = this.guildInFlight(input.guildId);
     if (inFlight > 0) {
@@ -190,7 +206,7 @@ export class RepoRoutingService {
       guildId: input.guildId,
       detail: { guildId: input.guildId, from },
     });
-    return Ok({ from, changed: true, fallback: this.fallbackLabel(input.guildId) });
+    return Ok({ from, changed: true, fallback: this.fallbackLabel(input.guildId), buildsOffIn: this.buildsOffIn(input.guildId) });
   }
 
   /** `/repo show`. */
@@ -209,6 +225,7 @@ export class RepoRoutingService {
       target: labelTarget(target),
       activity,
       guildInFlight: this.guildInFlight(guildId),
+      buildsOffIn: this.buildsOffIn(guildId),
       configured: [...all.filter((r) => r.isDefault), ...all.filter((r) => !r.isDefault)].map((r) => ({ key: r.key, isDefault: r.isDefault })),
     };
   }
@@ -222,6 +239,10 @@ export class RepoRoutingService {
 
   private guildInFlight(guildId: GuildId): number {
     return this.repos.activity().reduce((n, a) => n + a.inFlightForGuild(guildId), 0);
+  }
+
+  private buildsOffIn(guildId: GuildId): string | null {
+    return this.repos.builderAccess(guildId).allowed ? null : guildId;
   }
 
   private fallbackLabel(guildId: GuildId): RepoLabel | null {

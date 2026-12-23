@@ -55,6 +55,11 @@ export function isPemPrivateKey(value: string): boolean {
   return /-----BEGIN (?:RSA )?PRIVATE KEY-----/u.test(value) && /-----END (?:RSA )?PRIVATE KEY-----/u.test(value);
 }
 
+/** A comma-separated variable as its non-empty, trimmed entries. */
+function splitList(value: string): string[] {
+  return value.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+}
+
 /**
  * The environment contract.
  * WHY zod: `z.prettifyError` gives an operator every missing variable at once, instead of one
@@ -69,6 +74,19 @@ export const EnvSchema = z.object({
   DISCORD_OWNER_ID: snowflake,
   /** Guild-scoped command registration in dev; global in prod. */
   DISCORD_DEV_GUILD_ID: snowflake.optional(),
+  /**
+   * Comma-separated ids of the servers in which builds may be started. Everything else the bot
+   * does works in any server. `DISCORD_DEV_GUILD_ID` counts as listed, and so does a server the
+   * application owner linked with `/repo use` (`builderGuildAccess` in `#core/ports/repos`).
+   *
+   * EMPTY MEANS NO SERVER, never "every server": whoever can invite the bot is Manage Server in
+   * the server they invite it to, so an open default hands them the operator's repository.
+   */
+  BUILDER_GUILD_IDS: z
+    .string()
+    .default('')
+    .transform(splitList)
+    .pipe(z.array(z.string().regex(/^\d{17,20}$/u, 'must be server ids separated by commas (right-click the server, Copy Server ID)'))),
   /**
    * Request the PRIVILEGED MessageContent intent.
    *
@@ -509,6 +527,8 @@ export interface AppConfig {
     readonly clientId: string;
     readonly ownerId: string;
     readonly devGuildId: string | null;
+    /** Servers the environment allows to build: `BUILDER_GUILD_IDS` plus `DISCORD_DEV_GUILD_ID`. */
+    readonly builderGuildIds: readonly string[];
     /** Whether the privileged MessageContent intent was requested. */
     readonly messageContent: boolean;
   };
@@ -541,6 +561,10 @@ export interface AppConfig {
   /** `MODULES_BUILTIN`. */
   readonly builtinModules: boolean;
 }
+
+/** Said at boot and by `doctor` when the environment allows no server to build. */
+export const NO_BUILDER_GUILDS_WARNING =
+  'BUILDER_GUILD_IDS lists no server, so builds can be started only in a server the application owner linked with /repo use. Set BUILDER_GUILD_IDS to your server id (Developer Mode on, right-click the server, Copy Server ID) and restart.';
 
 /**
  * Validate the environment. Called exactly once, from `main`.
@@ -588,6 +612,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
       clientId: e.DISCORD_CLIENT_ID,
       ownerId: e.DISCORD_OWNER_ID,
       devGuildId: e.DISCORD_DEV_GUILD_ID ?? null,
+      builderGuildIds: [...new Set([...e.BUILDER_GUILD_IDS, ...(e.DISCORD_DEV_GUILD_ID === undefined ? [] : [e.DISCORD_DEV_GUILD_ID])])],
       messageContent: e.DISCORD_MESSAGE_CONTENT,
     },
     github: {
@@ -599,8 +624,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     },
     databasePath: e.DATABASE_PATH,
     modules,
-    disabledModules: e.MODULES_DISABLE.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
-    moduleDirs: e.MODULE_DIRS.split(',').map((s) => s.trim()).filter((s) => s.length > 0),
+    disabledModules: splitList(e.MODULES_DISABLE),
+    moduleDirs: splitList(e.MODULE_DIRS),
     moduleDirsExplicit: env['MODULE_DIRS'] !== undefined,
     builtinModules: e.MODULES_BUILTIN,
   });
