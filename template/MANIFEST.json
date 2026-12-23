@@ -3,8 +3,8 @@
   "files": {
     ".github/claude/agent-settings.json": "45ee422afd40b6652c42c25acf9d231e74679cad3fa0d8c6be8a73a94e9be1a5",
     ".github/scripts/verify_approval.py": "61c168d6b7438e840364a8156bd2e42d5d3ca03e44a79971a3dbf1d07c6fadf5",
-    ".github/workflows/agent-implement-request.yml": "d60c5d7763eb6b3ff4e865bbea4e30329daeb8ebc9119c44b5a65574096eeddd",
-    ".github/workflows/ci.yml": "9a273300939c677433fa4f86276a38dc4dace519286a23c8541f423bbb845fdb",
+    ".github/workflows/agent-implement-request.yml": "95fd027a94ad18e575430b2731e45126e35c747b912dbe3ff59a991245ae3966",
+    ".github/workflows/ci.yml": "a48081de858123fb1311c83fe36d6097f9542ac7a358db568c5ce101c9ee8e47",
     "AGENTS.md": "512227510c1b632ebdd57b78a53106dc6968df8c7e078f914910d612c0fa4265"
   }
 }

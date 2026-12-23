@@ -29,7 +29,7 @@ const STEP_LABELS: readonly (readonly [RegExp, string])[] = [
   [/^Read the approved request$/u, 'Reading the request'],
   [/^Create the working branch$/u, 'Preparing the branch'],
   [/^(Stage the verified issue content|Compose the delimited prompt file)$/u, "Writing the agent's instructions"],
-  [/^Install bubblewrap/u, "Preparing the agent's sandbox"],
+  [/^(Install bubblewrap|Record the refs the agent must not move$)/u, "Preparing the agent's sandbox"],
   [/^Implement with Claude Code$/u, 'Agent is writing code'],
   [/^(Show the agent's final message|Reject forbidden path changes)$/u, 'Checking what the agent changed'],
   [/^(Resolve the PR URL|Post the run report)$/u, 'Reporting back'],
