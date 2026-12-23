@@ -79,13 +79,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          CHANGED="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          printf 'changed files:\n%s\n\n' "$CHANGED"
-          if printf '%s\n' "$CHANGED" | grep -Eq '^\.github/|^src/core/(config|registry)\.ts$'; then
+          # NUL-separated, renames off, read from a file. The plain listing QUOTES a
+          # non-ASCII path, and the leading `"` defeats every `^` below; a rename lists
+          # only the new name, so moving a file out of a watched path was invisible.
+          git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed.z"
+          printf 'changed files:\n'
+          tr '\0' '\n' < "$RUNNER_TEMP/changed.z"
+          echo
+          if grep -zEq '^\.github/|^src/core/(config|registry)\.ts$' "$RUNNER_TEMP/changed.z"; then
             echo "::warning::This PR changes CI or core authorization wiring - review it by hand."
           fi
           # Hard failure: secrets must never appear in a diff.
-          if printf '%s\n' "$CHANGED" | grep -Eq '(^|/)\.env$|(^|/)\.env\.[^e]|(^|/)\.npmrc$|(^|/)\.ssh/'; then
+          if grep -zEq '(^|/)\.env$|(^|/)\.env\.[^e]|(^|/)\.npmrc$|(^|/)\.ssh/' "$RUNNER_TEMP/changed.z"; then
             echo "::error::PR touches a secret-bearing path"
             exit 1
           fi
@@ -207,14 +212,19 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
-          CHANGED="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
-          printf 'changed files:\n%s\n\n' "$CHANGED"
+          # NUL-separated, renames off, read from a file. The plain listing QUOTES a
+          # non-ASCII path, and the leading `"` defeats every `^` below; a rename lists
+          # only the new name, so moving a file out of a watched path was invisible.
+          git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed.z"
+          printf 'changed files:\n'
+          tr '\0' '\n' < "$RUNNER_TEMP/changed.z"
+          echo
 
           # Only TypeScript under src/ triggers the rule. A .sql migration, a
           # docs change or a workflow edit is not the thing AGENTS.md is
           # talking about, and failing those would train people to reach for
           # the escape hatch by reflex.
-          if ! printf '%s\n' "$CHANGED" | grep -Eq '^src/.*\.ts$'; then
+          if ! grep -zEq '^src/.*\.ts$' "$RUNNER_TEMP/changed.z"; then
             echo "no TypeScript under src/ changed; this rule does not apply"
             exit 0
           fi
@@ -222,7 +232,7 @@ jobs:
           # Co-located tests, so the test for a src/ change is itself under
           # src/ — but a change to test/**/*.test.ts counts too, because a
           # test living there is still a test.
-          if printf '%s\n' "$CHANGED" | grep -Eq '\.test\.ts$'; then
+          if grep -zEq '\.test\.ts$' "$RUNNER_TEMP/changed.z"; then
             echo "a *.test.ts file changed in the same diff"
             exit 0
           fi
