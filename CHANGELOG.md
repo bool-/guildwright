@@ -6,6 +6,60 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
+## 3.0.0
+
+Two security fixes. Both need an operator step on upgrade; see "Upgrading" at the end of this entry.
+
+### Builds start only in servers the operator allowed
+
+- **A server may build when** its id is in the new `BUILDER_GUILD_IDS`, or it is
+  `DISCORD_DEV_GUILD_ID`, or its `/repo use` link was made by the `DISCORD_OWNER_ID` account.
+  Permissions are per server and a server manager can grant themselves `builder.approve`, so
+  before this a bot added to someone else's server could be made to build in the operator's
+  default repository.
+- **A `/repo use` link made by anyone else does not count.** It still chooses the repository.
+  Links did not record their author before; core migration `0003_repo_link_author.sql` fills it
+  in from the audit log, and a link with no matching audit row is not trusted.
+- **Refused in other servers:** `/request new`, `/request retry`, `/request revise`, Sponsor,
+  Approve and `/credentials set`. The dispatch job checks again before spending anything, and a
+  request approved earlier in such a server ends as failed with the message below. Reject,
+  `/request cancel`, withdrawing a sponsorship, `/credentials status` and `clear`, polling a
+  running build, and every other module work everywhere.
+- **The refusal says what to set:** "Builds are not turned on for this server. Ask the bot
+  operator to add `<server id>` to BUILDER_GUILD_IDS and restart the bot, or to run /repo use in
+  this server themselves." `/repo show`, `/repo use` and `/repo clear` say when builds are off,
+  `guildwright doctor` prints the allowed ids, and boot warns when none are set.
+- BREAKING: `ReposPort.builderAccess(guildId)` is a new required method, `repoTargetValue` takes
+  a second argument, and `createReposPort` allows no server unless it is given `builderAccess`.
+- BREAKING: `template/.env.example` documents `BUILDER_GUILD_IDS`.
+
+### The agent workflow catches a push outside the agent's branch
+
+- **New step, `Record the refs the agent must not move`**, before the agent runs. Afterwards the
+  gate fails the run if the base branch, or any other branch or tag, was moved, added or deleted.
+  Before this, a run whose agent pushed somewhere other than `agent/req-<id>` passed with
+  "nothing to check". The run report says what moved (`ref_tamper`). This detects the push; it
+  does not prevent it. Prevention is branch protection.
+- **The path gates see renames and non-ASCII names.** They list with
+  `git diff --no-renames --name-only -z` and match with `grep -z`. A file moved out of
+  `.github/`, or one with a non-ASCII name, used to slip past.
+- **The gate no longer runs `git` with the job's token inside the agent's working tree.** It
+  uses a fresh empty repository with global and system git config turned off.
+- The "Building" card labels the new step "Preparing the agent's sandbox".
+- BREAKING: `template/.github/workflows/agent-implement-request.yml` and
+  `template/.github/workflows/ci.yml` changed. A module repository must run
+  `guildwright template apply` after upgrading, or the per-dispatch gate check refuses builds as
+  drifted.
+
+### Upgrading
+
+1. Set `BUILDER_GUILD_IDS` in the bot's `.env` to the ids of the servers that may build,
+   comma-separated (`docs/SETUP.md` section 3). Without it, builds are refused in every server
+   that is neither `DISCORD_DEV_GUILD_ID` nor linked with `/repo use` by the owner.
+2. Turn off "Public Bot" in the Discord Developer Portal unless you mean to run a public bot.
+3. In each module repository: upgrade the engine and run `npx guildwright template apply`
+   (`docs/SETUP.md` section 10), then rebuild and restart the bot.
+
 ## 2.2.0
 
 ### Sponsored builds
