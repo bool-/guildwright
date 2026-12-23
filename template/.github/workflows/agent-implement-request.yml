@@ -540,8 +540,12 @@ jobs:
                       --jq '[.[] | select(.isCrossRepository == false)] | length')"
             case "$OPEN" in ''|*[!0-9]*) echo "::error::could not check the pull request for $BRANCH"; exit 1 ;; esac
             [ "$OPEN" -ge 1 ] || { echo "::error::revision requested, but $BRANCH has no open pull request in this repository"; exit 1; }
-            CARRIED="$(git diff --name-only "HEAD...origin/$BRANCH")"
-            if printf '%s\n' "$CARRIED" | grep -Eq '^\.github/|(^|/)\.env|(^|/)\.npmrc$|(^|/)\.ssh/|(^|/)\.claude/|(^|/)\.mcp\.json$|(^|/)CLAUDE\.md$'; then
+            # NUL-separated, renames off, read from a file. The plain listing QUOTES a non-ASCII
+            # path, and the leading `"` defeats every anchor in the pattern; a rename lists only
+            # the new name, so moving a file out of .github/ was invisible. Same shape as the
+            # gate after the agent.
+            git diff --no-renames --name-only -z "HEAD...origin/$BRANCH" > "$RUNNER_TEMP/carried.z"
+            if grep -zEq '^\.github/|(^|/)\.env|(^|/)\.npmrc$|(^|/)\.ssh/|(^|/)\.claude/|(^|/)\.mcp\.json$|(^|/)CLAUDE\.md$' "$RUNNER_TEMP/carried.z"; then
               echo "::error::branch $BRANCH carries agent configuration or a forbidden path; refusing to start the agent inside it - DO NOT MERGE"
               exit 1
             fi
@@ -741,6 +745,39 @@ jobs:
           echo "bubblewrap $(bwrap --version) works; socat present"
 
       # ------------------------------------------------------------------
+      # 4b. WHAT THE AGENT MUST NOT MOVE.
+      #
+      #    The agent holds a token that can push, and the only branch it has any business
+      #    pushing is its own. The path gate below reads the diff of THAT branch, so a push
+      #    straight to the base branch - or to someone else's pull request branch, or a tag -
+      #    left nothing for it to read and the run passed. Branch protection is what stops
+      #    such a push, and a private repository on a free plan has none.
+      #
+      #    So every branch and tag except the agent's own is recorded here, before the agent
+      #    starts, and compared after it. These are step OUTPUTS: the agent can write files
+      #    on this runner, but it cannot rewrite what an earlier step reported.
+      #
+      #    This DETECTS, it does not prevent. A moved ref fails the run and the report says
+      #    so; putting the ref back is a human decision.
+      # ------------------------------------------------------------------
+      - name: Record the refs the agent must not move
+        id: refs
+        env:
+          BRANCH: ${{ inputs.branch }}
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          REFS="$(git -c "http.extraheader=$AUTH" ls-remote --heads --tags "https://github.com/${GITHUB_REPOSITORY}.git")"
+          # Empty when the base is not a branch (a tag, say): the digest below covers tags too.
+          BASE_SHA="$(printf '%s\n' "$REFS" | awk -v r="refs/heads/$BASE_BRANCH" '$2 == r { print $1 }')"
+          DIGEST="$(printf '%s\n' "$REFS" | awk -v r="refs/heads/$BRANCH" '$2 != r' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+          echo "refs_digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "recorded $(printf '%s\n' "$REFS" | grep -c . || true) refs; base ${BASE_SHA:-<not a branch>}"
+
+      # ------------------------------------------------------------------
       # 5. The agent. Only STATIC text is passed through `with:`.
       # ------------------------------------------------------------------
       - name: Implement with Claude Code
@@ -840,32 +877,74 @@ jobs:
           BRANCH: ${{ inputs.branch }}
           BASE_BRANCH: ${{ inputs.base_branch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REFS_DIGEST: ${{ steps.refs.outputs.refs_digest }}
+          BASE_SHA_BEFORE: ${{ steps.refs.outputs.base_sha }}
+          # The agent ran as this job's user and could have written a ~/.gitconfig. This step
+          # carries the job's token, so it reads no git configuration but its own.
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
         run: |
           set -euo pipefail
-          # The agent step leaves its own token - revoked by then - embedded in the remote URL,
-          # so reset it and authenticate with this job's token for the fetch.
-          git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          # NOT IN THE AGENT'S WORKING TREE. That checkout's .git/config and hooks are whatever
+          # the agent left there, and every git command below sends this job's token. A fresh,
+          # empty repository has neither.
+          cd "$(mktemp -d)"
+          git init --quiet
+          URL="https://github.com/${GITHUB_REPOSITORY}.git"
           AUTH="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          # FAIL CLOSED. Only "the agent pushed no branch" may skip this gate; any other fetch
-          # failure used to skip it too, which passed whatever had been pushed unexamined.
+          # FAIL CLOSED. Only "the agent pushed no branch" may skip the PATH check; a remote that
+          # cannot be queried used to skip it too, which passed whatever had been pushed unexamined.
           set +e
-          git -c "http.extraheader=$AUTH" ls-remote --exit-code --heads origin "$BRANCH" >/dev/null
+          REFS="$(git -c "http.extraheader=$AUTH" ls-remote --heads --tags "$URL")"
           RC=$?
           set -e
-          if [ "$RC" -eq 2 ]; then echo "agent pushed no branch; nothing to check"; exit 0; fi
           if [ "$RC" -ne 0 ]; then echo "::error::could not query the remote (exit $RC); refusing to pass the path gate"; exit 1; fi
-          git -c "http.extraheader=$AUTH" fetch --quiet origin "$BASE_BRANCH" "$BRANCH"
+
+          # DID ANYTHING BUT THE AGENT'S OWN BRANCH MOVE? Asked first, and asked even when the
+          # agent pushed no branch: "nothing to check" was exactly the answer a push straight to
+          # the base branch used to get. REFS_DIGEST is empty when the run stopped before the
+          # agent (a refused approval, the cap), and then there is nothing to compare.
+          TAMPER=""
+          if [ -n "${REFS_DIGEST:-}" ]; then
+            BASE_NOW="$(printf '%s\n' "$REFS" | awk -v r="refs/heads/$BASE_BRANCH" '$2 == r { print $1 }')"
+            DIGEST_NOW="$(printf '%s\n' "$REFS" | awk -v r="refs/heads/$BRANCH" '$2 != r' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+            if [ -n "${BASE_SHA_BEFORE:-}" ] && [ "$BASE_NOW" != "$BASE_SHA_BEFORE" ]; then
+              TAMPER=base
+              echo "::error::$BASE_BRANCH moved during the agent run (was $BASE_SHA_BEFORE, now ${BASE_NOW:-deleted}). Nobody reviewed that change - inspect $BASE_BRANCH before trusting or deploying it."
+            elif [ "$DIGEST_NOW" != "$REFS_DIGEST" ]; then
+              TAMPER=refs
+              echo "::error::a branch or tag other than $BRANCH changed during the agent run. Inspect the repository's branches and tags before merging anything."
+            fi
+            echo "ref_tamper=$TAMPER" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -z "$(printf '%s\n' "$REFS" | awk -v r="refs/heads/$BRANCH" '$2 == r { print $1 }')" ]; then
+            echo "agent pushed no branch; no paths to check"
+            [ -z "$TAMPER" ] || exit 1
+            exit 0
+          fi
+          git -c "http.extraheader=$AUTH" fetch --quiet "$URL" "$BASE_BRANCH"
+          BASE_TIP="$(git rev-parse FETCH_HEAD)"
+          git -c "http.extraheader=$AUTH" fetch --quiet "$URL" "refs/heads/$BRANCH"
+          BRANCH_TIP="$(git rev-parse FETCH_HEAD)"
           # The branch head AFTER the agent, before any refusal below: the report compares it with
           # the head the branch step recorded, which is how a revision knows it pushed.
-          echo "head_after=$(git rev-parse "origin/${BRANCH}")" >> "$GITHUB_OUTPUT"
-          CHANGED="$(git diff --name-only "origin/${BASE_BRANCH}...origin/${BRANCH}")"
-          printf 'changed files:\n%s\n' "$CHANGED"
+          echo "head_after=$BRANCH_TIP" >> "$GITHUB_OUTPUT"
+          # NUL-separated, renames off, read from a file. The plain listing QUOTES a non-ASCII
+          # path (`".github/workflows/\303\251.yml"`), and that leading `"` defeats every anchor
+          # in the pattern; a rename lists only the new name, so moving ci.yml out of .github/
+          # was invisible. A file, not a pipe: `grep -q` exits at its first match, and under
+          # pipefail a writer killed by that would turn a match into a pass.
+          git diff --no-renames --name-only -z "$BASE_TIP...$BRANCH_TIP" > changed.z
+          printf 'changed files:\n'
+          tr '\0' '\n' < changed.z
           # `.claude/`, `.mcp.json` and `CLAUDE.md` are what Claude Code loads as its own settings,
           # hooks and instructions at start-up - a commit of one would configure the NEXT run.
-          if printf '%s\n' "$CHANGED" | grep -Eq '^\.github/|(^|/)\.env|(^|/)\.npmrc$|(^|/)\.ssh/|(^|/)\.claude/|(^|/)\.mcp\.json$|(^|/)CLAUDE\.md$'; then
+          if grep -zEq '^\.github/|(^|/)\.env|(^|/)\.npmrc$|(^|/)\.ssh/|(^|/)\.claude/|(^|/)\.mcp\.json$|(^|/)CLAUDE\.md$' changed.z; then
             echo "::error::agent modified a forbidden path - DO NOT MERGE"
             exit 1
           fi
+          [ -z "$TAMPER" ] || exit 1
 
       - name: Resolve the PR URL
         id: pr
@@ -911,6 +990,7 @@ jobs:
           REVISION: ${{ steps.request.outputs.revision }}
           HEAD_BEFORE: ${{ steps.branch.outputs.head_before }}
           HEAD_AFTER: ${{ steps.gate.outputs.head_after }}
+          REF_TAMPER: ${{ steps.gate.outputs.ref_tamper }}
         run: |
           set -euo pipefail
           FAILED=null
@@ -958,6 +1038,13 @@ jobs:
               | gsub("<"; "&lt;") | gsub("@"; "@\u200b") end')"
           LABEL="request \`$REQUEST_ID\`"
           if [ "${MODE:-new}" = revise ]; then LABEL="revision $REVISION of request \`$REQUEST_ID\`"; fi
-          BODY="$(printf '<!-- agent-report:v1 %s -->\n**Agent run report** for %s\n\n%s\n\nFailed step: %s - stopped: %s - turns: %s - pushed: %s\nPR: %s\nRun: %s' \
-                    "$REPORT" "$LABEL" "$HUMAN" "$FAILED" "$STOP" "$TURNS" "$PUSHED" "${PR_URL:-none}" "$RUN_URL")"
+          # A ref the agent had no business moving, moved. `failed_step` says forbidden_path (the
+          # gate step failed), which the bot reports as blocked; this sentence is what tells the
+          # operator that the damage, if any, is ALREADY on a branch and not waiting in a PR.
+          WARN=""
+          if   [ "${REF_TAMPER:-}" = base ]; then WARN="$(printf '\n\n**The base branch moved during this run, and nobody reviewed that change. Inspect it before trusting or deploying it.**')"
+          elif [ "${REF_TAMPER:-}" = refs ]; then WARN="$(printf '\n\n**A branch or tag other than the one this run owns changed during this run. Inspect the branches and tags of this repository before merging anything.**')"
+          fi
+          BODY="$(printf '<!-- agent-report:v1 %s -->\n**Agent run report** for %s\n\n%s%s\n\nFailed step: %s - stopped: %s - turns: %s - pushed: %s\nPR: %s\nRun: %s' \
+                    "$REPORT" "$LABEL" "$HUMAN" "$WARN" "$FAILED" "$STOP" "$TURNS" "$PUSHED" "${PR_URL:-none}" "$RUN_URL")"
           gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body "$BODY"
