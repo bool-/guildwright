@@ -156,6 +156,13 @@ async function onlineDoctor(gh: FakeGithub, env: Readonly<Record<string, string>
   }
 }
 
+test('doctor says which servers may build', async () => {
+  const { code, c } = await onlineDoctor(fakeGithub(), { BUILDER_GUILD_IDS: '100000000000000001', DISCORD_DEV_GUILD_ID: '100000000000000002' });
+  assert.equal(code, 0, c.all());
+  assert.match(c.all(), /builds allowed in servers: 100000000000000001, 100000000000000002, and any the operator linked with \/repo use/u);
+  assert.doesNotMatch(c.all(), /lists no server/u);
+});
+
 test('doctor online: a healthy install passes every 5.4 check, and still prints the warnings boot only logged', async () => {
   const gh = fakeGithub();
   const { code, c } = await onlineDoctor(gh, { MODULES_JSON: '{"builder":{"ref":"release"}}' });
@@ -167,6 +174,7 @@ test('doctor online: a healthy install passes every 5.4 check, and still prints 
   // The two lines 1.6 and 1.7 only ever logged at boot:
   assert.match(out, /warning: MODULES_JSON\.builder\.ref is ignored: builds now dispatch at GITHUB_REF/u);
   assert.match(out, /note: GitHub auth: running on a personal access token bound to one GitHub account.*Register a GitHub App/u);
+  assert.match(out, /note: BUILDER_GUILD_IDS lists no server/u, 'the operator hears it here before a user hears it in Discord');
   // Every probe was asked, through the seam.
   for (const key of ['secret', 'environments', 'commit', 'contents'] as const) assert.ok(gh.count(key) > 0, key);
 });

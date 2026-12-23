@@ -62,6 +62,7 @@ import type { AppError } from '#core/errors';
 import { errors, operatorMessage } from '#core/errors';
 import { createEventBus } from '#core/events';
 import {
+  NO_BUILDER_GUILDS_WARNING,
   builderRequiresOwnCredentials,
   loadConfig,
   moduleConfigSlice,
@@ -69,7 +70,7 @@ import {
   type AppConfig,
 } from '#core/config';
 import type { AdminPort, CatalogPort, PortRegistry, RepoActivityReport, VersionPort } from '#core/ports';
-import { repoTargetReader } from '#core/ports/repos';
+import { builderGuildAccess, repoTargetReader } from '#core/ports/repos';
 import { describeBuild, describeGithubAuth } from '#core/ports';
 import { BOOT_REFUSAL_PREFIX, checkEnginePin, LOG_SERVICE, PRODUCT_NAME } from '#core/version';
 import type { DocStore } from '#core/ports/db';
@@ -585,6 +586,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     // `showModal`.
     guildMapping: repoTargetReader(settings),
     activity: () => repoActivity,
+    // WHICH SERVERS MAY BUILD: the environment's list, or a link the application owner made.
+    builderAccess: builderGuildAccess({ configuredGuildIds: cfg.discord.builderGuildIds, operatorId: cfg.discord.ownerId, settings }),
   });
   if (!githubSet.ok) return failBootAll(githubSet.error);
   const github = githubSet.value;
@@ -768,6 +771,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
   if (report.registry.modules.size === 0) {
     logger.warn('no modules are installed; the bot will start with no commands');
   }
+
+  if (report.registry.modules.has('builder') && cfg.discord.builderGuildIds.length === 0) logger.warn(NO_BUILDER_GUILDS_WARNING);
 
   // --- (7) jobs: recover BEFORE start ----------------------------------------------------
   jobs.registerJobs(report.registry.jobs);

@@ -143,6 +143,31 @@ What is in the repository, and what each part is for:
 4. **General Information** tab → copy the **Application ID**. This is `DISCORD_CLIENT_ID`.
 5. Get your own Discord user ID for `DISCORD_OWNER_ID`: enable
    **Settings → Advanced → Developer Mode**, then right-click your name → **Copy User ID**.
+6. **Bot** tab → turn **Public Bot** off, unless you mean to run a public bot. While it is on,
+   anybody who has the application id can add your bot to a server of theirs. If the portal
+   refuses, set **Installation → Install Link** to **None** first.
+
+### Choose which servers may build: `BUILDER_GUILD_IDS`
+
+Builds run in **your** repository, so they can be started only from a server **you** allowed. Set
+`BUILDER_GUILD_IDS` in `.env` to your server's id (Developer Mode on, right-click the server →
+**Copy Server ID**), comma-separated if there are several, and restart the bot.
+
+A server may build when any one of these is true:
+
+- its id is in `BUILDER_GUILD_IDS`;
+- it is `DISCORD_DEV_GUILD_ID`;
+- the account in `DISCORD_OWNER_ID` ran `/repo use` in it (section 8). A link made by anybody
+  else chooses the repository but does not allow building.
+
+Everywhere else, `/request new`, `/request retry`, `/request revise`, Sponsor, Approve and
+`/credentials set` are refused with the id to add, and a build approved earlier is not dispatched.
+Rejecting, cancelling, `/credentials clear` and every other command keep working. `/repo show`
+says when builds are off in a server, and `npx guildwright doctor` lists the ids in `.env`.
+
+This is not the same as turning Public Bot off, and you want both. Whoever manages a server can
+grant any permission **in that server**, `builder.approve` included, so an allowed server is one
+whose managers you trust with your repository.
 
 ### Invite it to your server
 
@@ -449,7 +474,8 @@ Every refusal to start begins `guildwright cannot start:`, so that is the line t
 | `DISCORD_TOKEN` | **yes** | | The bot token (section 3). |
 | `DISCORD_CLIENT_ID` | **yes** | | The application id (section 3). |
 | `DISCORD_OWNER_ID` | **yes** | | Your user id: the one account that can always act, with no grants. |
-| `DISCORD_DEV_GUILD_ID` | no | | Register commands to this one server, instantly, instead of globally. Leave it out in production; never set it empty. |
+| `DISCORD_DEV_GUILD_ID` | no | | Register commands to this one server, instantly, instead of globally. Leave it out in production; never set it empty. Also allows that server to build. |
+| `BUILDER_GUILD_IDS` | to build | none | Comma-separated ids of the servers that may build (section 3). Unset allows only `DISCORD_DEV_GUILD_ID` and servers the owner linked with `/repo use`. |
 | `DISCORD_MESSAGE_CONTENT` | no | `false` | Request the privileged MessageContent intent. Only for a module with a `$prefix` message hook; with a hook and this off, the bot refuses to start. |
 | `GITHUB_APP_ID` | App mode | | The App ID (section 4a). |
 | `GITHUB_APP_PRIVATE_KEY_FILE` | App mode, or the next one | | Path to the App's `.pem`. |
@@ -737,7 +763,8 @@ GITHUB_REPOS_JSON={"main":{"owner":"acme","repo":"bot-modules","default":true},"
   letters, digits or dashes. They are what `/repo use` and `/credentials set repo:` take.
 - `ref` and `workflowFile` default to `main` and `agent-implement-request.yml`, per entry.
   `installationId` is optional and App-only; leave it out and the bot looks it up.
-- **At most one** entry is `"default": true`: where a server builds until you link it elsewhere.
+- **At most one** entry is `"default": true`: where a server builds until you link it elsewhere,
+  once it is allowed to build at all (section 3).
   With no default, a server builds nothing until you run `/repo use` in it.
 
 Moving an existing one-repository install onto `GITHUB_REPOS_JSON` under a key such as `main` is
@@ -766,7 +793,7 @@ needs:
 
 | Command | Who | What it does |
 |---|---|---|
-| `/repo use key:<key>` | operator only by default (`repos.manage`, fallback `nobody`) | Links this server to one configured repository. New requests from the server are filed and built there. |
+| `/repo use key:<key>` | operator only by default (`repos.manage`, fallback `nobody`) | Links this server to one configured repository. New requests from the server are filed and built there. Run by `DISCORD_OWNER_ID`, it also allows the server to build (section 3). |
 | `/repo show` | server admins by default (`repos.view`) | The link, the repository's health, how many of its builds are dispatched against `maxConcurrentPerRepo`, today's runs against the daily cap, and whether its `AGENT_DAILY_RUN_CAP` agrees. |
 | `/repo clear` | `repos.manage` | Removes the link (the server falls back to the default repository, if any). Refused while the server has a request in flight. |
 
@@ -1196,6 +1223,11 @@ What only **warns** (the bot starts; builds may be off until it passes, and `/st
 `npx guildwright template apply`, commit, merge, and the next `/request new` sees the new commit —
 no restart needed. This is deliberate and has no override: the gates are what make an approval
 mean something.
+
+**"Builds are not turned on for this server."**
+The server is not one you allowed (section 3). Add the id in the message to `BUILDER_GUILD_IDS`
+and restart, or run `/repo use` there from the `DISCORD_OWNER_ID` account. After upgrading from a
+version without `BUILDER_GUILD_IDS`, this is the one setting to add.
 
 **`/request new` does not appear in the command list.**
 Commands deployed globally can take up to an hour to propagate. Set `DISCORD_DEV_GUILD_ID` to your

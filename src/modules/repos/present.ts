@@ -15,6 +15,7 @@
 import type { AutocompleteChoice, AutocompleteRequest, CommandSpec } from '#core/module';
 import { joinSafe, md, mdInlineCode, sanitizeStored, type SafeMarkdown } from '#core/text';
 import { limit } from '#core/ratelimit';
+import { builderGuildNextStep } from '#core/ports/repos';
 import type { PermissionRef } from '#core/policy';
 import type { View, ViewNode } from '#core/view';
 import type { ActivityLine, ClearOutcome, RepoLabel, RepoOverview, RepoRoutingService, UseOutcome } from '#modules/repos/domain';
@@ -47,6 +48,12 @@ function targetLine(t: RepoOverview['target']): SafeMarkdown {
   }
 }
 
+/** Every view that says where builds land also says when they are off here, and what to do. */
+function buildsOff(guildId: string | null): readonly ViewNode[] {
+  if (guildId === null) return [];
+  return [{ kind: 'text', md: md`**Builds are not turned on for this server**, so nothing is built from it yet. ${sanitizeStored(builderGuildNextStep(guildId))}` }];
+}
+
 function activityField(a: ActivityLine): ViewNode {
   // `detail` is a module's own sentence from a port - never user text - and is re-scrubbed on
   // the way into markdown all the same.
@@ -59,6 +66,7 @@ export const present = {
     const nodes: ViewNode[] = [
       { kind: 'heading', text: 'Repository for this server', icon: 'info' },
       { kind: 'text', md: targetLine(o.target) },
+      ...buildsOff(o.buildsOffIn),
       ...o.activity.map(activityField),
       {
         kind: 'text',
@@ -69,7 +77,7 @@ export const present = {
         md: md`Configured repositories: ${joinSafe(o.configured.map((c) => (c.isDefault ? md`${mdInlineCode(c.key)} (default)` : mdInlineCode(c.key))), ', ')}.`,
       },
     ];
-    const ok = o.target.kind === 'mapped' || o.target.kind === 'default';
+    const ok = o.buildsOffIn === null && (o.target.kind === 'mapped' || o.target.kind === 'default');
     return { accent: ok ? 'info' : 'warn', ephemeral: true, nodes };
   },
 
@@ -84,6 +92,7 @@ export const present = {
             ? md`Linked. New requests from this server build in ${named(u.repo)}. Requests already filed stay in the repository they were filed in.`
             : md`Nothing changed: this server was already linked to ${named(u.repo)}.`,
         },
+        ...buildsOff(u.buildsOffIn),
       ],
     };
   },
@@ -95,11 +104,11 @@ export const present = {
         ? md`No repository is the default, so nothing can be built from this server until ${mdInlineCode('/repo use')} links it again.`
         : md`New requests from this server build in the default repository, ${named(c.fallback)}.`;
     return c.changed
-      ? { accent: 'ok', ephemeral: true, nodes: [{ kind: 'text', md: md`Unlinked. ${where}` }] }
+      ? { accent: 'ok', ephemeral: true, nodes: [{ kind: 'text', md: md`Unlinked. ${where}` }, ...buildsOff(c.buildsOffIn)] }
       : {
           accent: 'warn',
           ephemeral: true,
-          nodes: [{ kind: 'text', md: md`Nothing to clear: this server was not linked with ${mdInlineCode('/repo use')}. ${where}` }],
+          nodes: [{ kind: 'text', md: md`Nothing to clear: this server was not linked with ${mdInlineCode('/repo use')}. ${where}` }, ...buildsOff(c.buildsOffIn)],
         };
   },
 };
@@ -140,7 +149,7 @@ export function repoCommands(svc: RepoRoutingService, perms: Readonly<Record<'ma
       async handle(inv) {
         const guildId = inv.space.guildId;
         if (guildId === null) return { kind: 'silent' };
-        const done = svc.use({ guildId, key: inv.args.textRequired('key'), actorId: inv.actor.userId });
+        const done = svc.use({ guildId, key: inv.args.textRequired('key'), actorId: inv.actor.userId, isOperator: inv.actor.isAppOwner });
         return done.ok ? { kind: 'view', view: present.used(done.value) } : { kind: 'fail', error: done.error };
       },
       autocomplete: suggestKey,

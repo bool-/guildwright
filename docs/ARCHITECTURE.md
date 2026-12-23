@@ -209,6 +209,13 @@ because the failure only ever appears on the day somebody restores.
     fails the PR, unless the body carries a `NO-TEST-NEEDED:` line). The second proves only that a
     test file was *touched* — a limit stated in the job, in AGENTS.md and in `docs/KNOWN-ISSUES.md`,
     because a check trusted for more than it does is worse than no check.
+12. **Builds start only in servers the operator allowed.** Permissions are per server and end at
+    "has Manage Server here", which anybody has in a server they created; an unlinked server also
+    resolves to the default repository. So `ReposPort.builderAccess` is a separate question,
+    answered only by the environment (`BUILDER_GUILD_IDS`, `DISCORD_DEV_GUILD_ID`) or by a
+    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by anybody else does not count,
+    because a server manager can grant `repos.manage`. Filing, sponsoring, approving, retrying,
+    revising and storing a credential all ask it, and the dispatch pass asks again.
 
 Verified live: dispatching with a malformed `request_id` failed at step 1 and **skipped the agent step
 entirely**.

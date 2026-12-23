@@ -28,11 +28,13 @@ import type { CatalogPort } from '#core/ports';
 import {
   REPO_TARGET_SETTING,
   createRepoSet,
+  builderGuildAccess,
   createReposPort,
   readRepoTarget,
   repoTargetReader,
   repoTargetValue,
   type RepoActivityReport,
+  type ReposPort,
   type RepoSet,
   type RepoSetEntry,
 } from '#core/ports/repos';
@@ -72,6 +74,10 @@ function roleId(raw: string): RoleId {
 
 const GUILD = guildId();
 const OPERATOR = userId('200000000000000001');
+/** A server manager who granted themselves `repos.manage`. */
+const DELEGATE = userId('200000000000000009');
+/** In `BUILDER_GUILD_IDS`. */
+const LISTED_GUILD = '100000000000000077';
 
 const TWO: readonly RepoSetEntry[] = [
   { key: 'main', owner: 'acme', repo: 'bot-modules', isDefault: true },
@@ -89,6 +95,7 @@ interface Rig {
   readonly settings: SettingsStore;
   readonly audit: FakeAudit;
   readonly set: RepoSet;
+  readonly repos: ReposPort;
   /** What the "builder" reports: requests in flight for the guild, and per repository. */
   readonly inFlight: { guild: number; repo: number };
   command(name: string): CommandSpec;
@@ -108,7 +115,12 @@ function rig(entries: readonly RepoSetEntry[] = TWO): Rig {
       inRepo: () => ({ inFlight: inFlight.repo, detail: 'builds ready; up to 4 agent runs per UTC day' }),
     },
   ];
-  const repos = createReposPort(set, repoTargetReader(settings), () => activity);
+  const repos = createReposPort(
+    set,
+    repoTargetReader(settings),
+    () => activity,
+    builderGuildAccess({ configuredGuildIds: [LISTED_GUILD], operatorId: OPERATOR, settings }),
+  );
   const r = reposModule.install({ ports: { settings, audit, repos }, rawConfig: {}, bus: createEventBus(() => undefined), logger: fakeLogger() });
   assert.ok(r.ok, r.ok ? '' : `the repos module must install: ${r.error.code}`);
   if (!r.ok) throw new Error('unreachable');
@@ -118,6 +130,7 @@ function rig(entries: readonly RepoSetEntry[] = TWO): Rig {
     settings,
     audit,
     set,
+    repos,
     inFlight,
     command(name) {
       const found = installed.commands.find((c) => c.name === name);
@@ -160,12 +173,12 @@ function args(key: string | undefined): Args {
   };
 }
 
-function invocation(key?: string, guild: GuildId = GUILD): Invocation {
+function invocation(key?: string, guild: GuildId = GUILD, actor: UserId = OPERATOR): Invocation {
   const channel = toChannelId('300000000000000009');
   if (!channel.ok) throw new Error('fixture');
   return {
     id: newRequestId(NOW),
-    actor: { userId: OPERATOR, roleIds: [], isAppOwner: true, memberPermissions: 0n, appPermissions: 0n },
+    actor: { userId: actor, roleIds: [], isAppOwner: actor === OPERATOR, memberPermissions: 0n, appPermissions: 0n },
     space: { guildId: guild, channelId: channel.value },
     args: args(key),
     progress: progress(),
@@ -220,8 +233,8 @@ test('repo.target: written as { key }, read back through readRepoTarget over the
   assert.ok(events !== null);
 
   assert.equal(port.resolve(g)?.key, 'main', 'unset: the default');
-  settings.set(g, REPO_TARGET_SETTING, repoTargetValue(events));
-  assert.deepEqual(settings.get(g, 'repo.target'), { key: 'events' }, "the RFC's key and value shape");
+  settings.set(g, REPO_TARGET_SETTING, repoTargetValue(events, OPERATOR));
+  assert.deepEqual(settings.get(g, 'repo.target'), { key: 'events', linkedBy: OPERATOR }, "the RFC's key and value shape, and who linked it");
   assert.equal(port.resolve(g)?.key, 'events', 'read on every call: no restart after /repo use');
 
   // A hand-edited or unparseable value reads as UNSET, never half-applied.
@@ -302,6 +315,52 @@ test('/repo use autocompletes KEYS ONLY - never owner/repo - because autocomplet
 });
 
 // ---------------------------------------------------------------------------------------
+// A link and permission to build are two different things
+// ---------------------------------------------------------------------------------------
+
+const BUILDS_OFF = /Builds are not turned on for this server.*add 100000000000000001 to BUILDER\\?_GUILD\\?_IDS/su;
+
+test("/repo use by anybody but the application owner links the server but does NOT turn builds on", async () => {
+  const r = rig();
+  const used = viewOf(await r.command('repo use').handle(invocation('events', GUILD, DELEGATE)));
+  assert.match(used, /Linked/u);
+  assert.match(used, BUILDS_OFF, 'and says so, with what to set');
+  assert.equal(r.repos.target(GUILD).kind, 'mapped', 'the link routes');
+  assert.deepEqual(r.repos.builderAccess(GUILD), { allowed: false }, 'repos.manage is grantable by a server manager, so it cannot be the opt-in');
+  assert.match(viewOf(await r.command('repo show').handle(invocation())), BUILDS_OFF);
+});
+
+test('/repo use by the application owner turns builds on, adopts an existing link, and a later re-link by anybody else turns them off', async () => {
+  const r = rig();
+  await r.command('repo use').handle(invocation('events', GUILD, DELEGATE));
+  // THE SAME KEY, run by the owner: the link does not move, but whose link it is does.
+  const adopted = viewOf(await r.command('repo use').handle(invocation('events')));
+  assert.match(adopted, /Linked/u);
+  assert.doesNotMatch(adopted, /not turned on/u);
+  assert.deepEqual(r.repos.builderAccess(GUILD), { allowed: true, via: 'operator-link' });
+  assert.equal(r.audit.entries.length, 2, 'adopting a link is audited');
+
+  // Somebody else repeating the owner's link changes nothing...
+  assert.match(viewOf(await r.command('repo use').handle(invocation('events', GUILD, DELEGATE))), /Nothing changed/u);
+  assert.equal(r.repos.builderAccess(GUILD).allowed, true);
+  // ...but pointing the server at a DIFFERENT repository is not a choice the operator made.
+  await r.command('repo use').handle(invocation('main', GUILD, DELEGATE));
+  assert.equal(r.repos.builderAccess(GUILD).allowed, false);
+
+  await r.command('repo use').handle(invocation('main'));
+  assert.match(viewOf(await r.command('repo clear').handle(invocation())), BUILDS_OFF, 'clearing the owner\'s link takes the permission with it');
+});
+
+test('a server listed in BUILDER_GUILD_IDS may build whoever links it, and with no link at all', async () => {
+  const r = rig();
+  const listed = guildId(LISTED_GUILD);
+  assert.deepEqual(r.repos.builderAccess(listed), { allowed: true, via: 'configured' });
+  assert.doesNotMatch(viewOf(await r.command('repo show').handle(invocation(undefined, listed))), /not turned on/u);
+  await r.command('repo use').handle(invocation('events', listed, DELEGATE));
+  assert.equal(r.repos.builderAccess(listed).allowed, true);
+});
+
+// ---------------------------------------------------------------------------------------
 // /repo clear
 // ---------------------------------------------------------------------------------------
 
@@ -317,7 +376,7 @@ test('/repo clear REFUSES while a request from this guild is in flight, then cle
     assert.match(refused.error.userDetail, /This server has 1 request\(s\) still in flight/u);
     assert.match(refused.error.nextStep, /\/request cancel/u);
   }
-  assert.deepEqual(r.settings.get(GUILD, REPO_TARGET_SETTING), { key: 'events' }, 'the link is untouched');
+  assert.deepEqual(r.settings.get(GUILD, REPO_TARGET_SETTING), { key: 'events', linkedBy: OPERATOR }, 'the link is untouched');
   assert.equal(r.audit.entries.filter((e) => e.action === 'repos.clear').length, 0);
 
   r.inFlight.guild = 0;

@@ -2140,7 +2140,7 @@ test('/repo use by a server admin WITHOUT the grant is denied before the handler
   const allowed = commandInteraction(trace, { name: 'repo use', createdTimestamp: clock.now(), userId: OWNER_ID, strings: { key: 'events' } });
   h.deliver(allowed);
   await until(() => allowed.answers.some((a) => a.method === 'editReply'), 'the answer');
-  deepStrictEqual(settings.get(toGuild(GUILD_ID), REPO_TARGET_SETTING), { key: 'events' });
+  deepStrictEqual(settings.get(toGuild(GUILD_ID), REPO_TARGET_SETTING), { key: 'events', linkedBy: OWNER_ID });
   strictEqual(moduleAudit.entries.at(-1)?.action, 'repos.use');
 });
 

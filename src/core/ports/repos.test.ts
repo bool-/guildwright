@@ -24,9 +24,14 @@ import { z } from 'zod';
 import { defineModule } from '#core/module';
 import { createEventBus } from '#core/events';
 import { ALL_CAPABILITIES, portsFor, type RepoRef, type ReposPort } from '#core/ports';
+import { userMessage } from '#core/errors';
+import type { JsonObject } from '#core/json';
 import { toGuildId, type GuildId } from '#core/ids';
 import {
   createRepoSet,
+  REPO_TARGET_SETTING,
+  builderGuildAccess,
+  builderGuildNotAllowedError,
   createReposPort,
   repoScoped,
   type RepoActivityReport,
@@ -105,6 +110,50 @@ test('resolve: the guild mapping, else the default repository, else null', () =>
   const noDefault = createReposPort(minted([{ ...TWO[0], isDefault: false }, TWO[1]]));
   assert.equal(noDefault.resolve(guild('100000000000000001')), null, 'several repositories and no default: nothing to resolve to');
   assert.deepEqual(noDefault.target(guild('100000000000000001')), { kind: 'none' });
+});
+
+test('builderAccess: resolving to a repository is NOT permission to build, and an unwired port allows nobody', () => {
+  const port = createReposPort(minted(TWO));
+  const g = guild('100000000000000001');
+  assert.equal(port.resolve(g)?.key, 'main', 'an unlinked guild resolves to the default repository');
+  assert.deepEqual(port.builderAccess(g), { allowed: false }, 'and still may not build in it');
+});
+
+test('builderGuildAccess: only the environment, or a link the application owner made, allows a guild', () => {
+  const OWNER = '200000000000000001';
+  const rows: Readonly<Record<string, JsonObject>> = {
+    '100000000000000002': { key: 'main', linkedBy: OWNER },
+    '100000000000000003': { key: 'main', linkedBy: '200000000000000009' },
+    '100000000000000004': { key: 'main' },
+    '100000000000000005': { key: 'Not A Key', linkedBy: OWNER },
+    '100000000000000006': { key: 'main', linkedBy: 200 },
+  };
+  const access = builderGuildAccess({
+    configuredGuildIds: ['100000000000000001'],
+    operatorId: OWNER,
+    settings: { get: (g, key) => (key === REPO_TARGET_SETTING ? rows[g] : undefined) },
+  });
+  assert.deepEqual(access(guild('100000000000000001')), { allowed: true, via: 'configured' });
+  assert.deepEqual(access(guild('100000000000000002')), { allowed: true, via: 'operator-link' });
+  for (const [id, why] of [
+    ['100000000000000003', 'linked by somebody else'],
+    ['100000000000000004', 'a link that does not say who made it'],
+    ['100000000000000005', 'an unparseable link is no link'],
+    ['100000000000000006', 'an author that is not a string'],
+    ['100000000000000007', 'neither listed nor linked'],
+  ] as const) {
+    assert.deepEqual(access(guild(id)), { allowed: false }, why);
+  }
+});
+
+test('the refusal tells whoever reads it which server id to set, and where', () => {
+  const e = builderGuildNotAllowedError('100000000000000001');
+  assert.equal(
+    userMessage(e),
+    'Builds are not turned on for this server. Ask the bot operator to add 100000000000000001 to BUILDER_GUILD_IDS and restart the bot, or to run /repo use in this server themselves.',
+    'reaches the user: a config error would have been replaced with a fixed sentence',
+  );
+  assert.equal(e.retryable, false);
 });
 
 test('activity() is late-bound: it reports whatever the composition root installed after the port was built', () => {

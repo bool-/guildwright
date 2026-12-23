@@ -67,6 +67,22 @@ test('PAT mode: GITHUB_TOKEN alone parses into the pat branch', () => {
   }
 });
 
+test('BUILDER_GUILD_IDS: absent or blank allows NO server; DISCORD_DEV_GUILD_ID counts as listed; a bad id is refused', () => {
+  const allowed = (extra: Readonly<Record<string, string>>): readonly string[] | null => {
+    const cfg = loadConfig({ ...BASE, ...extra });
+    return cfg.ok ? cfg.value.discord.builderGuildIds : null;
+  };
+  assert.deepEqual(allowed({}), [], 'not "every server"');
+  assert.deepEqual(allowed({ BUILDER_GUILD_IDS: '' }), []);
+  assert.deepEqual(allowed({ BUILDER_GUILD_IDS: ' 100000000000000001, 100000000000000002 ,' }), ['100000000000000001', '100000000000000002']);
+  assert.deepEqual(allowed({ DISCORD_DEV_GUILD_ID: '100000000000000003' }), ['100000000000000003']);
+  assert.deepEqual(allowed({ BUILDER_GUILD_IDS: '100000000000000003', DISCORD_DEV_GUILD_ID: '100000000000000003' }), ['100000000000000003']);
+  // A wildcard is the hole this setting closes, so it is a refusal like any other non-id.
+  for (const bad of ['*', 'my server', '100000000000000001;100000000000000002']) {
+    assert.match(configError({ ...BASE, BUILDER_GUILD_IDS: bad }), /must be server ids separated by commas/u, bad);
+  }
+});
+
 test('App mode with an inline key: the PEM is a Secret, the ids are numbers, the installation id is optional', () => {
   const cfg = loadConfig({ ...NO_GITHUB_AUTH, GITHUB_APP_ID: '424242', GITHUB_APP_PRIVATE_KEY: PEM });
   assert.ok(cfg.ok, cfg.ok ? '' : cfg.error.internal ?? '');

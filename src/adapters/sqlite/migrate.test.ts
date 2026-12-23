@@ -464,3 +464,43 @@ function readMigrationText(name: string): string {
   if (found === undefined) throw new Error(`no core migration named ${name}`);
   return found.sql;
 }
+
+test('core 0003 credits an existing /repo use link to whoever the audit log says made it, and only then', (t) => {
+  const db = tempDb(t);
+  const files = readMigrationDir(coreMigrationsDir());
+  assert.ok(files.ok);
+  if (!files.ok) return;
+  const at = files.value.findIndex((f) => f.name.startsWith('0003_'));
+  assert.ok(at > 0, 'the migration ships');
+  // THE DATABASE AS THE PREVIOUS RELEASE LEFT IT.
+  assert.ok(runMigrations(db, CORE_LEDGER_ID, files.value.slice(0, at), { prefix: CORE_TABLE_PREFIX }).ok);
+  const link = db.connection.prepare('INSERT INTO core_settings (guild_id, key, value_json, updated_at_ms) VALUES (?, ?, ?, 0)');
+  const audit = db.connection.prepare('INSERT INTO core_audit (at_ms, module_id, action, actor_id, guild_id, detail_json) VALUES (0, ?, ?, ?, ?, ?)');
+
+  link.run('g-owner', 'repo.target', '{"key":"main"}');
+  audit.run('repos', 'repos.use', 'delegate', 'g-owner', '{"to":"events"}');
+  audit.run('repos', 'repos.use', 'owner', 'g-owner', '{"to":"main"}');
+  link.run('g-relinked', 'repo.target', '{"key":"main"}');
+  audit.run('repos', 'repos.use', 'owner', 'g-relinked', '{"to":"events"}');
+  audit.run('repos', 'repos.use', 'delegate', 'g-relinked', '{"to":"main"}');
+  link.run('g-mismatch', 'repo.target', '{"key":"main"}');
+  audit.run('repos', 'repos.use', 'owner', 'g-mismatch', '{"to":"events"}');
+  link.run('g-unaudited', 'repo.target', '{"key":"main"}');
+  link.run('g-forged', 'repo.target', '{"key":"main"}');
+  audit.run('other', 'repos.use', 'owner', 'g-forged', '{"to":"main"}');
+  link.run('g-broken', 'repo.target', 'not json');
+  audit.run('repos', 'repos.use', 'owner', 'g-broken', 'not json either');
+  link.run('g-owner', 'guild.owner', '{"userId":"1"}');
+
+  const ran = runCoreMigrations(db);
+  assert.ok(ran.ok, ran.ok ? '' : ran.error.internal ?? '');
+  const value = (guild: string, key = 'repo.target'): unknown =>
+    db.connection.prepare('SELECT value_json AS v FROM core_settings WHERE guild_id = ? AND key = ?').get(guild, key)?.['v'];
+  assert.equal(value('g-owner'), '{"key":"main","linkedBy":"owner"}');
+  assert.equal(value('g-relinked'), '{"key":"main","linkedBy":"delegate"}', 'the LATEST link counts, not any the owner ever made');
+  assert.equal(value('g-mismatch'), '{"key":"main"}', 'the audit row is not about this link');
+  assert.equal(value('g-unaudited'), '{"key":"main"}');
+  assert.equal(value('g-forged'), '{"key":"main"}', 'only the repos module writes links');
+  assert.equal(value('g-broken'), 'not json', 'a hand-edited row does not stop the boot');
+  assert.equal(value('g-owner', 'guild.owner'), '{"userId":"1"}', 'no other setting is touched');
+});
