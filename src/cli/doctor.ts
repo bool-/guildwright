@@ -28,7 +28,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { AppConfig } from '#core/config';
-import { builderRequiresOwnCredentials, loadConfig, moduleConfigSlice, parseModuleConfig, removedBuilderKeyWarnings } from '#core/config';
+import { NO_BUILDER_GUILDS_WARNING, builderRequiresOwnCredentials, loadConfig, moduleConfigSlice, parseModuleConfig, removedBuilderKeyWarnings } from '#core/config';
 import type { AppError } from '#core/errors';
 import { systemClock } from '#adapters/system/clock';
 import { checkZodSingleCopy, readPackage, readRepoManifest } from '#adapters/system/version';
@@ -144,6 +144,9 @@ export async function doctor(io: CliIo, deps: DoctorDeps, opts: { readonly offli
   }
 
   if (cfg !== null && builderLoads) {
+    const guilds = cfg.discord.builderGuildIds;
+    if (guilds.length > 0) io.out(`  builds allowed in servers: ${guilds.join(', ')}, and any the operator linked with /repo use\n`);
+    else add('note', NO_BUILDER_GUILDS_WARNING);
     add('note', 'APPROVAL_HMAC_KEY in .env must equal the APPROVAL_HMAC_KEY repository secret. GitHub never reveals a secret value, so this cannot be checked: if they differ, every build fails at "Verify the Discord approval".');
   }
 

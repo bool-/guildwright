@@ -45,7 +45,7 @@ import type { ChannelId, JobId } from '#core/ids';
 import type { SurfaceRef, View } from '#core/view';
 import { SHARED_BUILD_ENVIRONMENT, actionsToken, parseHttpsUrl, renderIssueBody, renderPlainName, renderRevisionSection } from '#core/text';
 import { Err } from '#core/result';
-import { createRepoSet, createReposPort, repoScoped, type RepoScoped, type RepoSet, type RepoSetEntry, type ReposPort } from '#core/ports/repos';
+import { createRepoSet, createReposPort, repoScoped, type BuilderGuildAccess, type RepoScoped, type RepoSet, type RepoSetEntry, type ReposPort } from '#core/ports/repos';
 import type { GuildId } from '#core/ids';
 
 /** WHY the fake records statements: the ownership test asserts on the exact text. */
@@ -255,9 +255,19 @@ export function fakeRepoSet(entries: readonly RepoSetEntry[] = [{ key: 'default'
   return minted.value;
 }
 
-/** `ctx.ports.repos` over a set, mapping no guild (every guild resolves to the default). */
-export function fakeRepos(set: RepoSet = fakeRepoSet(), mapping?: (guildId: GuildId) => string | null): ReposPort {
-  return mapping === undefined ? createReposPort(set) : createReposPort(set, mapping);
+/**
+ * `ctx.ports.repos` over a set, mapping no guild (every guild resolves to the default).
+ *
+ * BUILDS ARE ALLOWED IN EVERY GUILD HERE, unlike the real port, whose default allows none: a test
+ * about anything else is a test in a server the operator turned builds on for. Pass
+ * `builderAccess` to test the refusal.
+ */
+export function fakeRepos(
+  set: RepoSet = fakeRepoSet(),
+  mapping?: (guildId: GuildId) => string | null,
+  builderAccess: (guildId: GuildId) => BuilderGuildAccess = () => ({ allowed: true, via: 'configured' }),
+): ReposPort {
+  return createReposPort(set, mapping, undefined, builderAccess);
 }
 
 /** ONE fake serving every repository of the set: the single-repository case. */

@@ -137,6 +137,7 @@ import { KIND_OPTIONS, REQUEST_KINDS, kindIssueLabel } from '#modules/builder/ki
 import { canPay, ownCredentialsRequiredError, resolveBuildPayer, sponsorCredentialsGoneError } from '#modules/builder/payer';
 import {
   repositoryLabel,
+  builderGuildRefusal,
   githubForGuild,
   githubForRow,
   planRepoKeyAdoption,
@@ -775,6 +776,9 @@ export default defineModule({
         ack: 'form',
         async handle(inv): Promise<Outcome> {
           if (inv.space.guildId === null) return { kind: 'silent' };
+          // Before the modal, so nobody types a request this server cannot file. Synchronous.
+          const refused = builderGuildRefusal(ctx.ports, inv.space.guildId);
+          if (refused !== null) return { kind: 'fail', error: refused };
           if (cfg.requestChannelIds.length > 0 && !cfg.requestChannelIds.includes(inv.space.channelId)) {
             return {
               kind: 'fail',
@@ -880,6 +884,11 @@ export default defineModule({
           async handle(sub): Promise<Outcome> {
             const guildId = sub.space.guildId;
             if (guildId === null) return { kind: 'silent' };
+
+            // MAY THIS SERVER BUILD AT ALL, before which repository: an unlinked server resolves
+            // to the default one, and anybody can make an unlinked server.
+            const refused = builderGuildRefusal(ctx.ports, guildId);
+            if (refused !== null) return { kind: 'fail', error: refused };
 
             // WHICH REPOSITORY (RFC-001 7.3): this guild's, else the default, else refused here,
             // before anything is filed. Every check below is about THAT repository: a drifted
@@ -1118,6 +1127,10 @@ export default defineModule({
             if (stored.value !== click.ref.nonce) {
               return { kind: 'fail', error: errors.conflict('stale_card', 'That card has been superseded.', 'Scroll down to the current card.') };
             }
+            // The permission check above asked THIS SERVER's grants, which its own managers write.
+            // This asks the operator's allow-list, which they cannot.
+            const refused = builderGuildRefusal(ctx.ports, row.guildId);
+            if (refused !== null) return { kind: 'fail', error: refused };
             // SC-8: separation of duty, IN ADDITION to the permission check.
             if (!cfg.allowSelfApproval && row.requesterId === click.actor.userId) {
               return { kind: 'fail', error: errors.forbiddenSelfApproval('builder.approve') };
@@ -1322,6 +1335,9 @@ export default defineModule({
               const card = after === undefined ? null : approvalCardForRow(after, nonce);
               return card === null ? { kind: 'silent' } : { kind: 'view', view: card };
             }
+            // After withdraw, which stays possible whatever the allow-list says.
+            const refused = builderGuildRefusal(ctx.ports, row.guildId);
+            if (refused !== null) return { kind: 'fail', error: refused };
             if (row.sponsorId !== null) {
               return { kind: 'fail', error: errors.conflict('already_sponsored', 'Somebody is already sponsoring this build.', 'Nothing more to do.', 'sponsored') };
             }
@@ -1556,6 +1572,15 @@ export default defineModule({
             // First pass: dispatch. `dispatch` returns a union, so the 204/blind case cannot be
             // forgotten - the caller MUST write the run-name fallback.
             if (row.runId === null) {
+              // THE LAST CHECK BEFORE ANYTHING IS SPENT, whatever path approved this row: one
+              // approved before the operator took the server off the list, or before the list
+              // existed, stops here. Terminal, like the refusals below; a run already dispatched
+              // is past this branch and is still polled to its end.
+              const refused = builderGuildRefusal(jctx.ports, row.guildId);
+              if (refused !== null) {
+                repo.finish(p.value.id, 'failed', jctx.ports.clock.now());
+                return { kind: 'failed', error: refused };
+              }
               if (row.dispatchAttempts >= cfg.maxDispatchAttempts) {
                 // TERMINAL, like a failed run: finish the row so `/request retry` accepts it and
                 // the concurrency slot is released, and return a non-retryable error so the job
