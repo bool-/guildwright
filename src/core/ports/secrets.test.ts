@@ -27,6 +27,9 @@ import {
   userEnvironmentName,
   type SecretsPort,
 } from '#core/ports/secrets';
+import type { AppError } from '#core/errors';
+import type { BuildModel } from '#core/models';
+import type { Result } from '#core/result';
 
 // ---------------------------------------------------------------------------------------
 // EnvironmentName
@@ -196,11 +199,21 @@ test('an Admin API key is refused, not routed', () => {
  * conversation in review rather than a security property that quietly evaporates.
  */
 const WRITE_ONLY_METHODS = ['ensureEnvironment', 'put', 'list', 'remove', 'deleteEnvironment'] as const;
-const PORT_HAS_NO_READ_PATH: Exclude<keyof SecretsPort, (typeof WRITE_ONLY_METHODS)[number]> extends never
+const PORT_HAS_NO_READ_PATH: Exclude<keyof SecretsPort, (typeof WRITE_ONLY_METHODS)[number] | (typeof MODEL_METHODS)[number]> extends never
   ? true
   : never = true;
+
+/**
+ * The two methods about the DEFAULT MODEL, which is a plaintext GitHub variable and not a secret.
+ * The second assertion is what lets a reader onto this port: it can answer one of the fixed model
+ * families or null, so there is no way to widen it into something that carries a credential.
+ */
+const MODEL_METHODS = ['setDefaultModel', 'defaultModel'] as const;
+type Answer<M extends keyof SecretsPort> = Awaited<ReturnType<SecretsPort[M]>>;
+const MODEL_READ_IS_CLOSED: Answer<'defaultModel'> extends Result<BuildModel | null, AppError> ? true : never = true;
 
 test('SecretsPort exposes no way to read a credential back', () => {
   assert.equal(PORT_HAS_NO_READ_PATH, true);
   assert.equal(WRITE_ONLY_METHODS.length, 5);
+  assert.equal(MODEL_READ_IS_CLOSED, true);
 });

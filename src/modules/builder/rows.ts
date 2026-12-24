@@ -108,6 +108,13 @@ export interface BuildRow {
   readonly cardExcerptTruncated: number;
   readonly cardKind: string | null;
   readonly cardSuccess: string | null;
+  /**
+   * WHICH MODEL BUILDS IT (migration 0008): the family the requester chose, fixed when the request
+   * is filed and kept by every retry and revision, because it is what the card shows the approver
+   * and the sponsor. Null on a request filed before models could be chosen. Read it through
+   * `storedBuildModel`.
+   */
+  readonly model: string | null;
   /** When the poller FIRST saw this run finish successfully; null until then. It is what
    *  separates "the PR has not appeared yet" from "the agent refused, so there is no PR". */
   readonly succeededAt: number | null;
@@ -510,7 +517,7 @@ const selectRow = (t: SqlIdent): SqlQuery => sql`
          revision_count AS revisionCount,
          sponsor_id AS sponsorId, needs_sponsor AS needsSponsor,
          card_excerpt AS cardExcerpt, card_excerpt_truncated AS cardExcerptTruncated,
-         card_kind AS cardKind, card_success AS cardSuccess,
+         card_kind AS cardKind, card_success AS cardSuccess, model,
          succeeded_at AS succeededAt,
          approval_id AS approvalId, approval_issued_at AS approvalIssuedAt,
          first_dispatch_at AS firstDispatchAt,
@@ -603,9 +610,9 @@ export const buildRepo = (db: Db): BuildRepo => {
       db.execute(
         sqlJoin([
           sql`INSERT INTO ${t} (id, state, version, guild_id, repo_key, requester_id, nonce, fence_nonce, title,
-                                dispatch_attempts, retry_count, created_at, updated_at)
+                                model, dispatch_attempts, retry_count, created_at, updated_at)
               SELECT ${row.id}, ${row.state}, 1, ${row.guildId}, ${row.repoKey}, ${row.requesterId}, ${row.nonce},
-                     ${row.fenceNonce}, ${row.title}, 0, 0, ${at}, ${at}
+                     ${row.fenceNonce}, ${row.title}, ${row.model}, 0, 0, ${at}, ${at}
               WHERE`,
           slotsHeldBy(t, row.guildId),
           sql`< ${maxConcurrent}`,

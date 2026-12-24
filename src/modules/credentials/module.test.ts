@@ -27,7 +27,7 @@ import { test } from 'node:test';
 import { operatorMessage, userMessage, type AppError } from '#core/errors';
 import { errors } from '#core/errors';
 import { Err, Ok, type Result } from '#core/result';
-import { renderSafeMarkdown, userTextForTest } from '#core/text';
+import { renderSafeMarkdown, toEnum, userTextForTest } from '#core/text';
 import { decodeActionRef, encodeActionRef, newCardNonce, newRequestId, staticCustomId, toChannelId, toGuildId, type GuildId, type UserId } from '#core/ids';
 import type { Actor, CommandSpec, Invocation, Outcome, ProgressHandle, Space } from '#core/module';
 import type { Args, FormValues } from '#core/args';
@@ -642,7 +642,7 @@ test('`/credentials set` uses a modal, which is why the value never enters a cha
 
   assert.deepEqual(
     commands.map((c) => c.name),
-    ['credentials set', 'credentials status', 'credentials clear'],
+    ['credentials set', 'credentials status', 'credentials model', 'credentials clear'],
   );
   const set = commands[0];
   assert.equal(set?.ack, 'form', 'a string option would render the credential into the channel');
@@ -669,8 +669,8 @@ test('every reply is ephemeral, and every entry point declares its permission an
   for (const view of [
     present.stored('ANTHROPIC_API_KEY', null),
     present.stored('ANTHROPIC_API_KEY', { key: 'events', fullName: 'acme/events-modules' }),
-    present.status({ names: [] }, null),
-    present.status({ names: ['CLAUDE_CODE_OAUTH_TOKEN'] }, null),
+    present.status({ names: [], model: 'sonnet' }, null),
+    present.status({ names: ['CLAUDE_CODE_OAUTH_TOKEN'], model: 'sonnet' }, null),
     present.statusEach([{ repo: { key: 'main', fullName: 'acme/bot-modules' }, names: [], problem: null }]),
     present.cleared(true, null),
     present.clearedEach([{ repo: { key: 'main', fullName: 'acme/bot-modules' }, existed: true, problem: null }]),
@@ -830,7 +830,10 @@ function argsOf(raw: Readonly<Record<string, string | boolean>>): Args {
     user: () => undefined,
     role: () => undefined,
     channel: () => undefined,
-    choice: (name) => cannot(name),
+    choice(name, allowed) {
+      const v = raw[name];
+      return typeof v === 'string' ? toEnum(userTextForTest(v), allowed) : cannot(name);
+    },
   };
 }
 
@@ -1114,7 +1117,7 @@ test('ONE-REPOSITORY INSTALL: no repo: needed anywhere, and every view is exactl
   assert.equal(s.only.writes.length, 2);
 
   const status = viewOf(await command(s.svc, 'credentials status').handle(invocationIn(null)));
-  assert.deepEqual(viewText(status), viewText(present.status({ names: ['ANTHROPIC_API_KEY'] }, null)), 'one view, not a per-repository table');
+  assert.deepEqual(viewText(status), viewText(present.status({ names: ['ANTHROPIC_API_KEY'], model: 'sonnet' }, null)), 'one view, not a per-repository table');
 
   // `everywhere` changes nothing when there is only one place.
   const cleared = viewOf(await command(s.svc, 'credentials clear').handle(invocationIn(GUILD, { everywhere: true })));
@@ -1166,4 +1169,55 @@ test('AUTOCOMPLETE for repo: offers keys only, never owner/repo', async () => {
     { name: 'events', value: 'events' },
   ]);
   assert.ok(!JSON.stringify(choices).includes('acme/'), 'the router answers autocomplete without the permission check');
+});
+
+// ---------------------------------------------------------------------------------------
+// `/credentials model`: the default for this server's builds
+// ---------------------------------------------------------------------------------------
+
+test('/credentials model stores the choice next to the credential, in the server\'s own repository only', async () => {
+  const m = multi('main', { [GUILD]: 'events' });
+  m.main.seed(USER_ENV, 'ANTHROPIC_API_KEY');
+  m.events.seed(USER_ENV, 'ANTHROPIC_API_KEY');
+
+  const view = viewOf(await command(m.svc, 'credentials model').handle(invocationIn(GUILD, { model: 'opus' })));
+  assert.match(viewText(view), /Opus 5\.6/u);
+  assert.equal(m.events.models.get(USER_ENV), 'opus');
+  assert.equal(m.main.models.size, 0);
+  assert.deepEqual(m.audit.entries.at(-1)?.detail, { model: 'opus', repo: 'acme/events-modules' });
+
+  assert.match(viewText(viewOf(await command(m.svc, 'credentials status').handle(invocationIn(GUILD)))), /Opus 5\.6/u);
+
+  viewOf(await command(m.svc, 'credentials clear').handle(invocationIn(GUILD)));
+  assert.equal(m.events.models.size, 0, 'forgetting the credential forgets the default');
+});
+
+test('/credentials model with nothing stored is refused and creates no environment', async () => {
+  // An environment without a credential reads as a revoked one and blocks its owner's builds.
+  const s = single();
+  const out = await command(s.svc, 'credentials model').handle(invocationIn(GUILD, { model: 'opus' }));
+  assert.equal(out.kind, 'fail');
+  if (out.kind === 'fail') assert.match(userMessage(out.error), /\/credentials set/u);
+  assert.deepEqual(s.only.environments, []);
+  assert.equal(s.only.models.size, 0);
+});
+
+test('/credentials model refuses a value that is not on the list', async () => {
+  const s = single();
+  s.only.seed(USER_ENV, 'ANTHROPIC_API_KEY');
+  assert.equal((await command(s.svc, 'credentials model').handle(invocationIn(GUILD, { model: 'claude-opus-5-6' }))).kind, 'fail');
+  assert.equal(s.only.models.size, 0);
+});
+
+test('replacing a credential keeps the default model, and status survives a default it cannot read', async () => {
+  const s = single();
+  s.only.seed(USER_ENV, 'ANTHROPIC_API_KEY');
+  viewOf(await command(s.svc, 'credentials model').handle(invocationIn(GUILD, { model: 'haiku' })));
+  viewOf(await submitSet(s.svc, formOf(await openSet(s.svc, GUILD)), GUILD, OAUTH));
+  assert.equal(s.only.models.get(USER_ENV), 'haiku');
+
+  s.only.failOnce('defaultModel', errors.unavailable('github', 'Try again.'));
+  const status = viewText(viewOf(await command(s.svc, 'credentials status').handle(invocationIn(GUILD))));
+  assert.match(status, /CLAUDE_CODE_OAUTH_TOKEN/u);
+  assert.doesNotMatch(status, /Haiku|Sonnet/u, 'it says nothing rather than guessing');
 });

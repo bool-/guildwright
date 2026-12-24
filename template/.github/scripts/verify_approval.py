@@ -9,12 +9,12 @@ workflow -- could build any issue they liked, including one they filed
 themselves, and the bot's approval card would be irrelevant because nothing on
 the GitHub side ever re-checked it.
 
-WHAT IS BOUND (v2)
+WHAT IS BOUND (v3)
 ------------------
-The MAC covers eight values joined by ".", the first a literal:
+The MAC covers nine values joined by ".", the first a literal:
 
-    v2.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>
-      .<environment_name>.<approval_issued_at>.<repository>
+    v3.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>
+      .<environment_name>.<model>.<approval_issued_at>.<repository>
 
 Binding the body hash closes the "get something harmless approved, then rewrite
 the issue" attack, because editing the body after approval changes the digest
@@ -31,8 +31,12 @@ approval they never gave. Making the environment name part of the signed tuple
 is what makes the choice of payer unforgeable rather than merely inconvenient
 to guess.
 
-Binding the APPROVAL ID and the ISSUE TIME closes the REPLAY attack, which is
-the reason this file is on its second tuple. Every dispatch input is printed in
+Binding the MODEL closes the same attack on the PRICE. `model` is a plaintext
+input too, and it decides what the payer is charged. The approver, and a
+sponsor, agreed to the model the card showed them; without this field a
+dispatcher could keep the approval and swap in a dearer one.
+
+Binding the APPROVAL ID and the ISSUE TIME closes the REPLAY attack. Every dispatch input is printed in
 plaintext, so the token itself could be copied out of a finished run's log and
 re-dispatched as-is until the daily cap stopped it: a non-expiring bearer
 credential. Now the bot persists one approval id per approval and signs it in,
@@ -49,7 +53,7 @@ verifies. It is last in the tuple because a repository name may contain a dot
 and every field before it has a fixed shape, so the serialisation stays
 unambiguous.
 
-The literal `v2.` prefix means a token produced by the previous tuple cannot
+The literal `v3.` prefix means a token produced by the previous tuple cannot
 verify against this script even if a field happened to collide.
 
 CANONICAL FORM
@@ -111,12 +115,13 @@ def expected_token(
     issue_number: str,
     body_sha: str,
     environment_name: str,
+    model: str,
     approval_issued_at: str,
     repository: str,
 ) -> str:
     """HMAC-SHA256 over the bound tuple, as hex.
 
-    The field order, the `v2.` prefix and the "." separator must match
+    The field order, the `v3.` prefix and the "." separator must match
     `BuildsPort.signApproval` in src/adapters/github/runs.ts exactly. A
     disagreement does not fail at boot -- it fails on every dispatch, while a
     human watches an approval card, and it reads like a tampered issue body
@@ -125,8 +130,8 @@ def expected_token(
     that actually keeps the two honest.
     """
     message = (
-        f"v2.{request_id}.{approval_id}.{issue_number}.{body_sha}"
-        f".{environment_name}.{approval_issued_at}.{repository}"
+        f"v3.{request_id}.{approval_id}.{issue_number}.{body_sha}"
+        f".{environment_name}.{model}.{approval_issued_at}.{repository}"
     )
     return hmac.new(key, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -154,6 +159,7 @@ def main() -> None:
         issue_number = os.environ["ISSUE_NUMBER"]
         supplied = os.environ["APPROVAL_TOKEN"]
         environment_name = os.environ["ENVIRONMENT_NAME"]
+        model = os.environ["MODEL"]
         approval_issued_at = os.environ["APPROVAL_ISSUED_AT"]
         repository = os.environ["REPO"]
         run_created_at_raw = os.environ["RUN_CREATED_AT"]
@@ -186,6 +192,7 @@ def main() -> None:
         issue_number,
         body_sha,
         environment_name,
+        model,
         approval_issued_at,
         repository,
     )
@@ -194,10 +201,11 @@ def main() -> None:
     if not hmac.compare_digest(want, supplied):
         fail(
             "approval token does not match this issue.",
-            "One of five things is true: this dispatch did not come from an",
+            "One of six things is true: this dispatch did not come from an",
             "approved Discord request; the issue body was edited after it was",
             "approved; environment_name was changed after signing, i.e. somebody",
-            "tried to redirect the bill to another user's credentials; the token",
+            "tried to redirect the bill to another user's credentials; model was",
+            "changed after signing; the token",
             "was minted for a different repository; or approval_id or",
             "approval_issued_at were altered.",
         )
@@ -227,7 +235,7 @@ def main() -> None:
         )
 
     print(
-        f"approval {approval_id} verified for issue #{issue_number} in environment {environment_name}"
+        f"approval {approval_id} verified for issue #{issue_number} in environment {environment_name} on {model}"
         f" ({age}s old)"
     )
 

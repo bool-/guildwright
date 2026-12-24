@@ -29,7 +29,7 @@
  * WHERE THE PIECES LIVE:
  *   domain.ts   the logic, and the long comment about how a credential reaches the port
  *               unmodified while never reaching a log, an audit row, an error or a view
- *   present.ts  the three commands, the modal, the modal-submit handler, and the views
+ *   present.ts  the four commands, the modal, the modal-submit handler, and the views
  *   this file   the manifest
  *
  * ONE THING AN OPERATOR SHOULD KNOW: the shipped `ai-agent` environment holds only
@@ -116,14 +116,16 @@ export default defineModule({
         stored: present.stored('CLAUDE_CODE_OAUTH_TOKEN', null),
         storedApiKey: present.stored('ANTHROPIC_API_KEY', null),
         storedInRepo: present.stored('CLAUDE_CODE_OAUTH_TOKEN', EVENTS),
-        statusEmpty: present.status({ names: [] }, null),
-        statusBoth: present.status({ names: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] }, null),
-        statusInRepo: present.status({ names: ['CLAUDE_CODE_OAUTH_TOKEN'] }, EVENTS),
+        statusEmpty: present.status({ names: [], model: 'sonnet' }, null),
+        statusBoth: present.status({ names: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], model: 'opus' }, null),
+        statusInRepo: present.status({ names: ['CLAUDE_CODE_OAUTH_TOKEN'], model: null }, EVENTS),
         statusEach: present.statusEach([
           { repo: MAIN, names: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], problem: null },
           { repo: EVENTS, names: [], problem: null },
           { repo: { key: 'ops', fullName: 'acme/ops-modules' }, names: null, problem: 'GitHub is not answering. Try again in a minute.' },
         ]),
+        modelSet: present.modelSet('haiku', null),
+        modelSetInRepo: present.modelSet('opus', EVENTS),
         cleared: present.cleared(true, null),
         nothingToClear: present.cleared(false, null),
         clearedInRepo: present.cleared(true, EVENTS),

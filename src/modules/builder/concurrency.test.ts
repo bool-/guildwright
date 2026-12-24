@@ -408,6 +408,7 @@ test('claimSlot is the ONLY door into the table, so no caller can skip the cap',
           dispatchAttempts: 0,
           succeededAt: null,
           surfaceJson: null,
+          model: null,
         },
         NOW,
         0,
@@ -501,6 +502,7 @@ function claimant(guildId: string): NewBuildRow {
     dispatchAttempts: 0,
     succeededAt: null,
     surfaceJson: null,
+    model: null,
   };
 }
 

@@ -38,6 +38,7 @@ import type {
 import { MAX_AUTOCOMPLETE_CHOICES } from '#core/module';
 import { Err, Ok, type Result } from '#core/result';
 import { errors, type AppError } from '#core/errors';
+import { storedBuildModel } from '#core/models';
 import { limit } from '#core/ratelimit';
 import type { PermissionRef } from '#core/policy';
 import {
@@ -758,6 +759,7 @@ function reviseCommand(deps: HistoryDeps): CommandSpec {
         title: row.title === null ? md`_(no title recorded)_` : sanitizeStored(row.title),
         excerpt: { md: quoted.md, truncated: quoted.truncated },
         kind: null,
+        model: storedBuildModel(row.model),
         success: null,
         requesterId: row.requesterId,
         issueNumber,
@@ -1021,6 +1023,7 @@ async function reArmForApproval(
     // before that has none, and the approver reads the full text on the issue as before.
     excerpt: row.cardExcerpt === null ? null : { md: sanitizeStored(row.cardExcerpt), truncated: row.cardExcerptTruncated !== 0 },
     kind: (REQUEST_KINDS as readonly string[]).includes(row.cardKind ?? '') ? (row.cardKind as RequestKind) : null,
+    model: storedBuildModel(row.model),
     success: row.cardSuccess === null ? null : sanitizeStored(row.cardSuccess),
     requesterId: row.requesterId,
     issueNumber,

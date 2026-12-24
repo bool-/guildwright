@@ -205,7 +205,7 @@ every group's repository on every group's machine.
    | Actions | Read and write | dispatch the build workflow, count today's runs for the daily cap, poll the run and **cancel** it |
    | Pull requests | Read | find the pull request the agent opened |
    | Contents | Read | resolve `GITHUB_REF` at boot, and read the three gate files at the dispatch ref before every build. **Read only, never write**: the bot must not be able to push |
-   | Environments | Read and write | check which environment can pay before spending anything, and store each user's own credential (`/credentials set`) |
+   | Environments | Read and write | check which environment can pay before spending anything, and store each user's own credential and default model (`/credentials set`, `/credentials model`) |
    | Administration | Read and write | *create* a user's `user-<discord id>` environment. GitHub gates environment creation on Administration, not on Environments |
    | Secrets | Read | check at boot that the `APPROVAL_HMAC_KEY` repository secret exists (names and dates only; a secret's value can never be read) |
    | Variables | Read | compare `AGENT_DAILY_RUN_CAP` with the bot's own cap and report drift in `/status` |
@@ -566,7 +566,8 @@ In a channel the bot can see:
 ```
 
 A dialog opens asking for a **Title** and **What should it do?** (a full-size text box, up to 4000
-characters). Fill it in and submit.
+characters). Fill it in and submit. To build this one on a different Claude model, pick `model:` on the
+command before you send it; see "Anthropic tokens" below for the choices.
 
 What happens:
 
@@ -574,7 +575,7 @@ What happens:
    you get the message above and nothing else happens.
 2. It validates, redacts anything token-shaped, and rate-limits the submission.
 3. It files a GitHub issue, with your text wrapped inside a per-issue nonce fence.
-4. It posts an **Approve / Reject** card. Only an approver can press it — and by default **not the
+4. It posts an **Approve / Reject** card, which names the model the build will use. Only an approver can press it — and by default **not the
    person who asked**, since asking and approving are separate permissions.
 5. **Approve** checks the gate files and dispatches the workflow — but not before **re-reading**
    your credential. That second check is not redundant: approval can be minutes or days after the
@@ -710,13 +711,14 @@ situation you are in:
 To change the window: `MODULES_JSON={"builder":{"approvalTtlMs":86400000}}`. Shortening it below a
 working day is usually a mistake — an approver is a human in another timezone.
 
-### The three `/credentials` commands
+### The four `/credentials` commands
 
 | Command | What it does |
 |---|---|
 | `/credentials set` | Opens a **modal** and stores your own Anthropic API key or Claude Code OAuth token. **Required before `/request new` works.** Run it again to replace what is there. |
 | `/credentials status` | Names which of your credentials are stored. Never shows a value — nothing can. |
-| `/credentials clear` | Removes them. **This takes `/request new` away from you** until you set one again, and a request already approved but not yet started will fail too. The reply says so. |
+| `/credentials model` | Sets which Claude model builds your requests in this server when a request does not name one: `sonnet` (the default), `opus` or `haiku`. Needs a stored credential. Kept next to it on GitHub as a plain variable, `GUILDWRIGHT_MODEL`. |
+| `/credentials clear` | Removes them, and the default model with them. **This takes `/request new` away from you** until you set one again, and a request already approved but not yet started will fail too. The reply says so. |
 
 Every reply is ephemeral.
 
@@ -1372,7 +1374,17 @@ single `dailyRunCap`.
 
 ### Anthropic tokens — billed to the person who asked
 
-`claude-sonnet-5-5` at ~$2/$10 per million tokens in/out. A small feature is usually well under a
+A build runs on Sonnet 5.6 unless the requester chose another model:
+
+| Model | Per million tokens in / out | |
+|---|---|---|
+| `sonnet` (`claude-sonnet-5-6`) | $2 / $10 | the default |
+| `opus` (`claude-opus-5-6`) | $4 / $20 | |
+| `haiku` (`claude-haiku-5-5`) | $0.10 / $0.50, or $0.50 / $2.50 for prompts over 100K tokens | cheap, may fail |
+
+`/request new model:` picks one for a single request, and `/credentials model` sets your own default
+in a server. The approval card names the model, so an approver and a sponsor see it before they
+click, and the approval covers that model only. On Sonnet a small feature is usually well under a
 dollar; a large one with a lot of exploration can be a few. Bounded by `--max-turns 150` and the
 30-minute job timeout. **Who pays is decided by `modules.builder.requireOwnCredentials`**
 (section 5c), which defaults to `true`: the run uses the requester's own `user-<discord-id>`

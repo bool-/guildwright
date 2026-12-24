@@ -78,6 +78,8 @@ export interface BuildsOverrides {
    */
   verifyGates?: BuildsPort['verifyGates'];
   readiness?: BuildsPort['readiness'];
+  /** Only needed to force a FAILURE; seed `h.builds.defaultModels` for an ordinary default. */
+  defaultModel?: BuildsPort['defaultModel'];
 }
 
 /** Overrides for `IssuesPort`. `reopen` is on the port now and `fakeIssues()` implements it. */
@@ -300,6 +302,7 @@ export function seedDraft(repo: BuildRepo, at = NOW, guildId = GUILD, maxConcurr
       dispatchAttempts: 0,
       succeededAt: null,
       surfaceJson: null,
+      model: null,
     },
     at,
     maxConcurrent,
@@ -332,6 +335,7 @@ export function seedAwaiting(repo: BuildRepo, issueNumber: number, at = NOW, gui
       dispatchAttempts: 0,
       succeededAt: null,
       surfaceJson: null,
+      model: null,
     },
     at,
     SEED_SLOTS,
@@ -491,7 +495,10 @@ export function argsOf(raw: Readonly<Record<string, string | boolean>> = {}): Ar
     user: () => undefined,
     role: () => undefined,
     channel: () => undefined,
-    choice: (name) => cannot(name),
+    choice(name, allowed) {
+      const v = raw[name];
+      return typeof v === 'string' ? toEnum(userTextForTest(v), allowed) : cannot(name);
+    },
   };
 }
 
@@ -546,12 +553,14 @@ export function submission(
   actorId = REQUESTER,
   /** The guild it is submitted in. Omitted: `GUILD`. */
   guild = GUILD,
+  /** The modal's entity segment, as `/request new` minted it. Omitted: no model was picked. */
+  entityId: string = newRequestId(NOW),
 ): FormSubmission {
   return {
     id: newRequestId(NOW),
     actor: { userId: userId(actorId), roleIds: [], isAppOwner: false, memberPermissions: 0n, appPermissions: 0n },
     space: { guildId: guildId(guild), channelId: channelId(CHANNEL) },
-    ref: { moduleId: 'builder', action: 'request', entityId: newRequestId(NOW), nonce: newCardNonce() },
+    ref: { moduleId: 'builder', action: 'request', entityId, nonce: newCardNonce() },
     fields: formValues(fields),
     progress: progress(),
     at: NOW,

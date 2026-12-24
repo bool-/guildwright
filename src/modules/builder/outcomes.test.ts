@@ -651,6 +651,7 @@ test('the approval card names the requester with a mention, not a raw `user:` id
     title: md`Show uptime in /ping`,
     excerpt: null,
     kind: null,
+    model: 'sonnet',
     success: null,
     requesterId: REQUESTER,
     issueNumber: 21,

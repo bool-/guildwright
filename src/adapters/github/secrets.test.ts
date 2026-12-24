@@ -719,7 +719,40 @@ test('the port object exposes no read path at run time either', async () => {
   const { port } = harness(happy(kp));
   assert.deepEqual(
     Object.keys(port).sort(),
-    ['deleteEnvironment', 'ensureEnvironment', 'list', 'put', 'remove'],
+    ['defaultModel', 'deleteEnvironment', 'ensureEnvironment', 'list', 'put', 'remove', 'setDefaultModel'],
     'a `get` here would be a credential oracle for every module holding the capability',
   );
+});
+
+// ---------------------------------------------------------------------------------------
+// The default model: a plaintext variable next to the credential
+// ---------------------------------------------------------------------------------------
+
+test('a default model is updated in place, and created when it is not there yet', async () => {
+  const changed = harness(() => ({ status: 204 }));
+  assert.ok((await changed.port.setDefaultModel(USER_ENV, 'opus')).ok);
+  assert.deepEqual(changed.stub.requests.map((r) => r.method), ['PATCH']);
+
+  const first = harness((req) => (req.method === 'PATCH' ? { status: 404, body: {} } : { status: 201, body: {} }));
+  assert.ok((await first.port.setDefaultModel(USER_ENV, 'opus')).ok);
+  assert.deepEqual(first.stub.requests.map((r) => r.method), ['PATCH', 'POST']);
+  assert.ok(first.stub.requests[1]?.url.endsWith(`/environments/${USER_ENV}/variables`));
+  const sent: unknown = JSON.parse(first.stub.requests[1]?.body ?? '{}');
+  assert.deepEqual(sent, { name: 'GUILDWRIGHT_MODEL', value: 'opus' });
+});
+
+test('storing a default model reports a refusal, and never creates over one', async () => {
+  const { port, stub } = harness(() => ({ status: 403, body: {} }));
+  const r = await port.setDefaultModel(USER_ENV, 'opus');
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(operatorMessage(r.error), /Environments/u);
+  assert.deepEqual(stub.requests.map((q) => q.method), ['PATCH'], 'only a 404 means "not there yet"');
+});
+
+test('a default model reads back as a known family or as nothing', async () => {
+  const read = async (answer: StubResponse) => harness(() => answer).port.defaultModel(USER_ENV);
+  assert.deepEqual(await read({ status: 200, body: { name: 'GUILDWRIGHT_MODEL', value: 'haiku' } }), { ok: true, value: 'haiku' });
+  assert.deepEqual(await read({ status: 404, body: {} }), { ok: true, value: null }, 'nobody chose one');
+  assert.deepEqual(await read({ status: 200, body: { value: 'gpt; rm -rf /' } }), { ok: true, value: null }, 'edited by hand: not one of ours');
+  assert.equal((await read({ status: 403, body: {} })).ok, false, 'a refusal is not "nobody chose one"');
 });

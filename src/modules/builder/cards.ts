@@ -37,6 +37,7 @@ import {
   type SafeMarkdown,
 } from '#core/text';
 import { assertActionRef, toUserId, type CardNonce, type RequestId } from '#core/ids';
+import { buildModelLabel, storedBuildModel, type BuildModel } from '#core/models';
 import type { ButtonSpec, LinkSpec, SurfaceRef, View, ViewNode } from '#core/view';
 import type { ActiveCounts, BuildRow, BuildState } from '#modules/builder/rows';
 import { REQUEST_KINDS, kindLabel, type RequestKind } from '#modules/builder/kinds';
@@ -183,6 +184,8 @@ export function approvalCard(input: {
   readonly excerpt: RequestExcerpt | null;
   /** From the form's dropdown; `null` for a request filed before the dropdown existed. */
   readonly kind: RequestKind | null;
+  /** What it will be built with. On the card because it sets the price of what is being approved. */
+  readonly model: BuildModel;
   /** "How will we know it worked?" - optional on the form, so `null` when left blank. */
   readonly success: SafeMarkdown | null;
   readonly requesterId: string;
@@ -210,6 +213,7 @@ export function approvalCard(input: {
       // `allowed_mentions: { parse: [] }` means it can never ping.
       { kind: 'field', name: 'Asked by', md: mdMention('user', input.requesterId) },
       { kind: 'field', name: 'Issue', md: issueRef(input.issueNumber, input.issueUrl) },
+      { kind: 'field', name: 'Model', md: sanitizeStored(buildModelLabel(input.model)) },
       ...(revision === undefined
         ? []
         : [
@@ -1136,6 +1140,7 @@ export function approvalCardForRow(row: BuildRow, nonce: CardNonce): View | null
     title: row.title === null ? md`_(no title recorded)_` : sanitizeStored(row.title),
     excerpt: row.cardExcerpt === null ? null : { md: sanitizeStored(row.cardExcerpt), truncated: row.cardExcerptTruncated !== 0 },
     kind,
+    model: storedBuildModel(row.model),
     success: row.cardSuccess === null ? null : sanitizeStored(row.cardSuccess),
     requesterId: row.requesterId,
     issueNumber: row.issueNumber,

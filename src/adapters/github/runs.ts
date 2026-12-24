@@ -31,6 +31,7 @@ import { z } from 'zod';
 import { Err, Ok, type Result } from '#core/result';
 import type { Secret } from '#core/config';
 import { errors, type AppError } from '#core/errors';
+import type { BuildModel } from '#core/models';
 import {
   actionsToken,
   isBuildEnvironmentName,
@@ -69,7 +70,7 @@ import { mapGithubError, readGithubFailure, type GithubRepo } from '#adapters/gi
 // settings and gets the same 403 back. One environment-shaped question deserves one answer, so
 // both callers share `mapSecretsError` instead of each inventing wording. There is no cycle:
 // `secrets.ts` imports `client.ts` and never this file.
-import { mapSecretsError } from '#adapters/github/secrets';
+import { mapSecretsError, readDefaultModel } from '#adapters/github/secrets';
 
 // ---------------------------------------------------------------------------------------
 // Pure parts
@@ -546,7 +547,7 @@ export function createGithubBuilds(input: {
   return {
     /**
      * HMAC-SHA256, hex, over
-     * `v2.<requestId>.<approvalId>.<issueNumber>.<bodySha256>.<environmentName>.<issuedAtSec>.<repository>`.
+     * `v3.<requestId>.<approvalId>.<issueNumber>.<bodySha256>.<environmentName>.<model>.<issuedAtSec>.<repository>`.
      *
      * The exact string and digest must match `.github/scripts/verify_approval.py`. If you
      * change either side, change both — a mismatch does not fail loudly at boot, it fails on
@@ -567,7 +568,10 @@ export function createGithubBuilds(input: {
      * the run was created, so a token read out of a log is worth one build, briefly, and then
      * nothing.
      *
-     * THE `v2.` PREFIX means a token produced by the previous tuple cannot verify against the
+     * `model` IS THE PRICE BINDING: it stops the same dispatcher from keeping the approval and
+     * swapping in a dearer model than the one the card named.
+     *
+     * THE `v3.` PREFIX means a token produced by the previous tuple cannot verify against the
      * current script even if a field happened to collide, and gives the next change a place
      * to go. `repository` is last because a repository name may contain a dot and every field
      * before it has a fixed shape, so the serialisation stays unambiguous.
@@ -581,12 +585,13 @@ export function createGithubBuilds(input: {
         throw new TypeError('signApproval: issuedAtSec must be a non-negative integer of Unix seconds');
       }
       const message = [
-        'v2',
+        'v3',
         sign.requestId,
         sign.approvalId,
         String(sign.issueNumber),
         sign.bodySha256,
         sign.environmentName,
+        sign.model,
         String(sign.issuedAtSec),
         repositoryName(),
       ].join('.');
@@ -670,6 +675,23 @@ export function createGithubBuilds(input: {
           });
         }
         return Err(error);
+      }
+    },
+
+    async defaultModel(environmentName: string): Promise<Result<BuildModel | null, AppError>> {
+      if (!isBuildEnvironmentName(environmentName)) {
+        return Err(
+          errors.validation(
+            'environmentName',
+            'That is not a build environment.',
+            'Report this to an admin; the bot asked GitHub about an environment it could not have built.',
+          ),
+        );
+      }
+      try {
+        return Ok(await readDefaultModel(octokit, input.repo, environmentName));
+      } catch (cause: unknown) {
+        return Err(mapSecretsError(cause, 'builds.defaultModel', clock.now()));
       }
     },
 

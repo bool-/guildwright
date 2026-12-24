@@ -83,6 +83,7 @@ function seed(repo: ReturnType<typeof buildRepo>, id: RequestId, guildId = '2222
     dispatchAttempts: 0,
     succeededAt: null,
     surfaceJson: null,
+    model: null,
   };
   assert.ok(repo.claimSlot(row, NOW, SEED_SLOTS), 'fixture: the seeded request must claim a slot');
   return row;
