@@ -65,6 +65,9 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'GET /repos/{owner}/{repo}/environments/{environment_name}/secrets/public-key': 'Environments (read)',
   'PUT /repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}': 'Environments (write)',
   'DELETE /repos/{owner}/{repo}/environments/{environment_name}/secrets/{secret_name}': 'Environments (write)',
+  'GET /repos/{owner}/{repo}/environments/{environment_name}/variables/{name}': 'Environments (read) - the default model',
+  'PATCH /repos/{owner}/{repo}/environments/{environment_name}/variables/{name}': 'Environments (write) - the default model',
+  'POST /repos/{owner}/{repo}/environments/{environment_name}/variables': 'Environments (write) - the default model',
   // THE ONLY TWO ADMINISTRATION CALLS. A third one is a design change, not a diff.
   'PUT /repos/{owner}/{repo}/environments/{environment_name}': 'ADMINISTRATION (write)',
   'DELETE /repos/{owner}/{repo}/environments/{environment_name}': 'ADMINISTRATION (write)',

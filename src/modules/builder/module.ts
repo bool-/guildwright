@@ -67,6 +67,7 @@ import {
   type CardNonce,
   type RequestId,
 } from '#core/ids';
+import { BUILD_MODELS, BUILD_MODEL_IDS, buildModelId, storedBuildModel, type BuildModel } from '#core/models';
 import { limit } from '#core/ratelimit';
 import {
   repoFullName,
@@ -133,6 +134,7 @@ import { deliverOutcome } from '#modules/builder/notify';
 import { classifyEnding, classifyRevisionEnding, failureError, noPrError } from '#modules/builder/ending';
 import { historyCommands } from '#modules/builder/history';
 import { isAgentStep, mayHavePr, progressKey, stepLabel } from '#modules/builder/progress';
+import { MODEL_OPTION, chosenModel, defaultModelOf, formEntityId } from '#modules/builder/model';
 import { KIND_OPTIONS, REQUEST_KINDS, kindIssueLabel } from '#modules/builder/kinds';
 import { canPay, ownCredentialsRequiredError, resolveBuildPayer, sponsorCredentialsGoneError } from '#modules/builder/payer';
 import {
@@ -766,7 +768,7 @@ export default defineModule({
         name: 'request new',
         description: 'Ask for a feature to be built',
         surface: 'guild',
-        options: [],
+        options: [MODEL_OPTION],
         permission: ctx.perms.request,
         limit: [limit.perUser(10, 60_000)],
         needs: ['SendMessages'],
@@ -785,13 +787,19 @@ export default defineModule({
               error: errors.forbidden('channel', 'an admin', 'Requests are not accepted in this channel.'),
             };
           }
+          let chosen: BuildModel | null = null;
+          if (inv.args.text(MODEL_OPTION.name) !== undefined) {
+            const picked = inv.args.choice(MODEL_OPTION.name, BUILD_MODELS);
+            if (!picked.ok) return { kind: 'fail', error: picked.error };
+            chosen = picked.value;
+          }
           return {
             kind: 'form',
             form: {
               customId: assertActionRef({
                 moduleId: 'builder',
                 action: REQUEST_FORM,
-                entityId: newRequestId(inv.at),
+                entityId: formEntityId(newRequestId(inv.at), chosen),
                 nonce: newCardNonce(),
               }),
               title: 'Request a feature',
@@ -933,6 +941,13 @@ export default defineModule({
             const kind = sub.fields.choice('kind', REQUEST_KINDS);
             if (!kind.ok) return { kind: 'fail', error: kind.error };
 
+            // WHICH MODEL: the one picked on the command, else the requester's own default, else
+            // Sonnet. The default is read HERE and not before the modal, which may not await.
+            const picked = chosenModel(sub.ref.entityId);
+            if (!picked.ok) return { kind: 'fail', error: picked.error };
+            const model = picked.value === null ? await defaultModelOf(gh.builds, ctx.logger, sub.actor.userId) : Ok(picked.value);
+            if (!model.ok) return { kind: 'fail', error: model.error };
+
             // WHAT IS BEING APPROVED, quoted for the approver.
             //
             // `toMarkdown` is one of the named doors out of `UserText` - NFKC, invisibles
@@ -942,7 +957,7 @@ export default defineModule({
             const quoted = toMarkdown(body, { maxLength: cfg.requestExcerptLength });
             const excerpt: RequestExcerpt = { md: quoted.md, truncated: quoted.truncated };
 
-            // The id inside the modal's custom_id is NOT reused: it was minted before anyone
+            // The request id inside the modal's custom_id is NOT reused: it was minted before anyone
             // typed anything, and a modal can be opened and abandoned. Minting here means one
             // row per actual submission.
             const id = newRequestId(sub.at);
@@ -985,6 +1000,7 @@ export default defineModule({
                 dispatchAttempts: 0,
                 succeededAt: null,
                 surfaceJson: null,
+                model: model.value,
               },
               sub.at,
               cfg.maxConcurrentPerGuild,
@@ -1035,6 +1051,7 @@ export default defineModule({
                 title: sanitizeStored(renderPlainName(title.value)),
                 excerpt,
                 kind: kind.value ?? null,
+                model: model.value,
                 success: successGiven === undefined ? null : toMarkdown(successGiven, { maxLength: cfg.requestExcerptLength }).md,
                 requesterId: sub.actor.userId,
                 issueNumber: issue.value.number,
@@ -1068,7 +1085,7 @@ export default defineModule({
               action: 'builder.request',
               actorId: sub.actor.userId,
               guildId,
-              detail: { requestId: id, issueNumber: issue.value.number, needsSponsor },
+              detail: { requestId: id, issueNumber: issue.value.number, needsSponsor, model: model.value },
             });
             return {
               kind: 'view',
@@ -1683,6 +1700,8 @@ export default defineModule({
               // ONE derivation, used by both the MAC and the dispatch input below. They must be
               // byte-identical or the workflow's approval gate rejects every attempt.
               const environmentName = buildEnvironmentName(payer.value);
+              // The same rule for the model: one lookup, signed and dispatched.
+              const model = buildModelId(storedBuildModel(row.model));
               // Billing attribution, written before the spend rather than inferred afterwards.
               // `repo` (RFC-001 8.3): the environment is the one in THIS request's repository -
               // the row's, never the guild's current link - so the row says which.
@@ -1694,6 +1713,7 @@ export default defineModule({
                   requestId: p.value.id,
                   environmentName,
                   byo: payer.value !== null,
+                  model,
                   sponsorId: payerId === row.requesterId ? null : payerId,
                   approvalId: approvalId.value,
                   repo: repoFullName(gh.repo),
@@ -1735,6 +1755,7 @@ export default defineModule({
                 // value and dispatching another is rejected by the workflow's gate on every
                 // attempt.
                 environmentName,
+                model,
                 issuedAtSec,
               });
 
@@ -1770,6 +1791,8 @@ export default defineModule({
                   // an environment; it is not a credential. What makes it unforgeable is that
                   // `approval_token` above signs it.
                   environment_name: actionsToken.buildEnvironment(payer.value),
+                  // Signed into `approval_token` too, and checked again by the workflow's own list.
+                  model: actionsToken.enumOf(model, BUILD_MODEL_IDS),
                 },
                 runName,
               });
@@ -2678,6 +2701,7 @@ function previewRow(state: BuildRow['state'], issueNumber: number): BuildRow {
     cardExcerptTruncated: 0,
     cardKind: null,
     cardSuccess: null,
+    model: null,
     succeededAt: null,
     approvalId: null,
     approvalIssuedAt: null,
@@ -2705,6 +2729,7 @@ function previewCards(): Readonly<Record<string, View>> {
       title: sanitizeStored('Add a /ping command'),
       excerpt: { md: quoted.md, truncated: quoted.truncated },
       kind: 'new-command',
+      model: 'sonnet',
       success: sanitizeStored('Running /ping replies within a second.'),
       requesterId: PREVIEW_USER,
       issueNumber: 42,
@@ -2717,6 +2742,7 @@ function previewCards(): Readonly<Record<string, View>> {
       title: sanitizeStored('Add a /ping command'),
       excerpt: { md: quoted.md, truncated: quoted.truncated },
       kind: null,
+      model: 'sonnet',
       success: null,
       requesterId: PREVIEW_USER,
       issueNumber: 42,
@@ -2730,6 +2756,7 @@ function previewCards(): Readonly<Record<string, View>> {
       title: sanitizeStored('Add a /ping command'),
       excerpt: { md: quoted.md, truncated: quoted.truncated },
       kind: 'new-command',
+      model: 'sonnet',
       success: null,
       requesterId: PREVIEW_USER,
       issueNumber: 42,
@@ -2743,6 +2770,7 @@ function previewCards(): Readonly<Record<string, View>> {
       title: sanitizeStored('Add a /ping command'),
       excerpt: { md: quoted.md, truncated: quoted.truncated },
       kind: 'new-command',
+      model: 'sonnet',
       success: null,
       requesterId: PREVIEW_USER,
       issueNumber: 42,

@@ -25,7 +25,7 @@ const STEP_LABELS: readonly (readonly [RegExp, string])[] = [
   [/^(Verify the Discord approval|Consume the approval)$/u, 'Checking the approval'],
   [/^Check the build credentials exist$/u, 'Checking the build credentials'],
   [/^Enforce daily agent-run cap$/u, "Checking today's build cap"],
-  [/^(Set up the Node toolchain|Install dependencies)/u, 'Installing dependencies'],
+  [/^(Set up the Node toolchain|Install dependencies|Install the Claude Code version)/u, 'Installing dependencies'],
   [/^Read the approved request$/u, 'Reading the request'],
   [/^Create the working branch$/u, 'Preparing the branch'],
   [/^(Stage the verified issue content|Compose the delimited prompt file)$/u, "Writing the agent's instructions"],

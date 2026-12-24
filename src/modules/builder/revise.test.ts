@@ -106,6 +106,7 @@ function seedOpened(h: Harness, ending: 'pr_open' | 'failed' = 'pr_open'): { rea
         dispatchAttempts: 0,
         succeededAt: null,
         surfaceJson: null,
+        model: null,
       },
       NOW,
       SEED_SLOTS,

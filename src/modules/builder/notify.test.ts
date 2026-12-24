@@ -295,6 +295,7 @@ test('a requester id that is not a snowflake costs the ping and nothing else', a
         dispatchAttempts: 0,
         succeededAt: null,
         surfaceJson: null,
+        model: null,
       },
       NOW,
       SEED_SLOTS,

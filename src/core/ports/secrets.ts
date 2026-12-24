@@ -53,6 +53,7 @@ import { errors } from '#core/errors';
 // `#core/ports`, so a VALUE import here would close a runtime cycle. `import type` is erased
 // entirely under `verbatimModuleSyntax`, so this edge does not exist at run time.
 import type { Secret } from '#core/config';
+import type { BuildModel } from '#core/models';
 
 // ---------------------------------------------------------------------------------------
 // EnvironmentName - an authorization input, therefore branded
@@ -233,6 +234,15 @@ export function classifyCredential(credential: Secret): SecretName | null {
   return null;
 }
 
+/**
+ * The environment VARIABLE that holds a person's default build model, next to their credential.
+ *
+ * NOT A SECRET: GitHub variables are plaintext, and which model somebody prefers is printed on every
+ * approval card anyway. It lives here so that `/credentials clear`, which deletes the environment,
+ * forgets it too, and so that the bot still stores nothing about a credential's owner itself.
+ */
+export const DEFAULT_MODEL_VARIABLE = 'GUILDWRIGHT_MODEL';
+
 // ---------------------------------------------------------------------------------------
 // The port
 // ---------------------------------------------------------------------------------------
@@ -322,6 +332,17 @@ export interface SecretsPort {
    * secret nor, possibly, the environment. Both are success: "make it gone" is the ask.
    */
   remove(env: EnvironmentName, name: SecretName): Promise<Result<boolean, AppError>>;
+
+  /**
+   * Store the model this person's builds use when a request names none. Overwrites silently.
+   *
+   * The environment must exist: this never creates one, because an environment without a credential
+   * reads as a revoked credential and blocks its owner's builds (see `deleteEnvironment`).
+   */
+  setDefaultModel(env: EnvironmentName, model: BuildModel): Promise<Result<void, AppError>>;
+
+  /** The model stored by `setDefaultModel`; `null` when none is, or there is no such environment. */
+  defaultModel(env: EnvironmentName): Promise<Result<BuildModel | null, AppError>>;
 
   /**
    * Delete the environment and every secret in it.

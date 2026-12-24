@@ -48,7 +48,7 @@ only an approver can start a run and merge the code.
 | Step | Where |
 |---|---|
 | `/credentials set` seals your Anthropic credential into a `user-<your id>` GitHub environment | bot → GitHub |
-| `/request new` opens a modal; with no credential stored, the request is filed and its card asks for a **sponsor**: anyone with a credential clicks Sponsor to pay | bot |
+| `/request new` opens a modal, with an optional `model:` (Sonnet 5.6 unless you choose); with no credential stored, the request is filed and its card asks for a **sponsor**: anyone with a credential clicks Sponsor to pay | bot |
 | Otherwise it is validated, redacted, and rate-limited | bot |
 | A well-formed GitHub Issue is filed | bot → GitHub |
 | An Approve / Reject card is posted, gated on `builder.approve` — handed out with `/access grant` | bot |
@@ -74,7 +74,8 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 - A post-hoc gate fails the run if the agent touched `.github/**`, `.env`, `.npmrc`, or `.ssh/`.
 - The Anthropic bill follows the requester: with `requireOwnCredentials` on (the default) no code
   path leads from "brought no credential" to spending the operator's, and the environment that
-  pays is bound into the approval HMAC so an approved run cannot be re-pointed at someone else.
+  pays and the model it runs on are bound into the approval HMAC, so an approved run cannot be
+  re-pointed at someone else or moved to a dearer model.
 - The approval token is single-use and expires: it signs a per-approval id the workflow consumes
   once, and an issue time the workflow checks against the run's creation (15 minutes by default),
   so a token read out of a run log cannot be replayed.
@@ -111,7 +112,7 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 | `/access list` · `/access grant` · `/access revoke` | server managers (`access.manage`) |
 | `/admin jobs` — counts by state, and the oldest running job's age, so "is anything stuck?" has an answer rather than a disclaimer | server managers (`admin.view`) |
 | `/admin audit` — who decided what, which authorization layer allowed it, and which module recorded it; pageable and filterable by action, actor or layer | server managers (`admin.view`) |
-| `/credentials set` · `status` · `clear` | anyone (`credentials.manage`) |
+| `/credentials set` · `status` · `model` · `clear` | anyone (`credentials.manage`) |
 | `/repo use` · `show` · `clear` — which of several configured repositories a server builds into | the operator (`repos.manage`) / server managers (`repos.view`) |
 | `/tag get` · `/tag set` — not an engine built-in: the worked-example module in the module-repo template (`template/src/modules/tags/`) | anyone / server managers |
 | `/help`, `/status` | anyone |

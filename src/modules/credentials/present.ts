@@ -21,6 +21,7 @@ import { limit } from '#core/ratelimit';
 import type { PermissionRef } from '#core/policy';
 import type { FormSpec, View, ViewNode } from '#core/view';
 import type { SecretName } from '#core/ports/secrets';
+import { BUILD_MODELS, buildModelLabel, type BuildModel } from '#core/models';
 import {
   labelOf,
   type ClearReport,
@@ -169,6 +170,10 @@ function repoField(repo: RepoLabel | null): readonly ViewNode[] {
   return repo === null ? [] : [{ kind: 'field', name: 'Repository', md: mdInlineCode(repoName(repo)) }];
 }
 
+function modelField(model: BuildModel): ViewNode {
+  return { kind: 'field', name: 'Default model', md: sanitizeStored(buildModelLabel(model)) };
+}
+
 /** The names stored in one repository, on one line. The API key is unused when both are set. */
 function namesLine(names: readonly SecretName[]): SafeMarkdown {
   if (names.length === 0) return md`nothing stored`;
@@ -239,6 +244,7 @@ export const present = {
                 ? [{ kind: 'field', name: 'Stored as', md: md`${mdInlineCode(name)} (unused)` }]
                 : [{ kind: 'field', name: 'Stored as', md: mdInlineCode(name) }, billing(name)];
             }),
+            ...(status.model === null ? [] : [modelField(status.model)]),
             {
               kind: 'text',
               md:
@@ -273,6 +279,21 @@ export const present = {
       ],
     };
   },
+
+  /** After `/credentials model`. */
+  modelSet: (model: BuildModel, repo: RepoLabel | null): View => ({
+    accent: 'ok',
+    ephemeral: true,
+    nodes: [
+      { kind: 'heading', text: 'Default model saved', icon: 'ok' },
+      modelField(model),
+      ...repoField(repo),
+      {
+        kind: 'text',
+        md: md`Requests you file from now on use it. To pick another for one request, use the ${mdInlineCode('model')} option on ${mdInlineCode('/request new')}.`,
+      },
+    ],
+  }),
 
   /**
    * After `/credentials clear`. The two arms read differently on purpose. `repo` names the
@@ -365,8 +386,17 @@ export const EVERYWHERE_OPTION: CommandOption = {
   required: false,
 };
 
+/** `model:` on `/credentials model`. */
+export const MODEL_OPTION: CommandOption = {
+  name: 'model',
+  description: 'Sonnet unless you choose; opus costs more; haiku is cheap but may fail',
+  type: 'text',
+  required: true,
+  choices: BUILD_MODELS,
+};
+
 /**
- * WHY `needs: []` ON ALL THREE, when the flagship writes `needs: ['SendMessages']`: every reply
+ * WHY `needs: []` ON ALL OF THEM, when the flagship writes `needs: ['SendMessages']`: every reply
  * here is an EPHEMERAL INTERACTION RESPONSE, which Discord delivers over the interaction token
  * and not as a channel message, so it needs no channel permission at all. Declaring
  * `SendMessages` would be a preflight that refuses to run in a channel where the command would
@@ -375,7 +405,8 @@ export const EVERYWHERE_OPTION: CommandOption = {
  *
  * WHY `surface: 'both'`: a DM is the natural place to hand over a credential. Since RFC-001 PR
  * 2.3 WHERE you run it matters: in a server it acts on that server's repository, in a DM on the
- * repository you name (`set`) or on every one (`status`, `clear`).
+ * repository you name (`set`) or on every one (`status`, `clear`). `model` is the exception, for
+ * servers only: it changes what one server's builds run on.
  */
 export function credentialCommands(svc: CredentialService, perms: CredentialPerms): readonly CommandSpec[] {
   /** REQUIRED because `repo` sets `autocomplete: true`. Keys only - see `CredentialService.suggest`. */
@@ -418,6 +449,23 @@ export function credentialCommands(svc: CredentialService, perms: CredentialPerm
       async handle(inv): Promise<Outcome> {
         const status = await svc.status(inv.actor.userId, inv.space.guildId);
         return status.ok ? { kind: 'view', view: present.statusReport(status.value) } : { kind: 'fail', error: status.error };
+      },
+    },
+    {
+      name: 'credentials model',
+      description: "Choose which Claude model builds your requests in this server",
+      surface: 'guild',
+      options: [MODEL_OPTION],
+      permission: perms.manage,
+      limit: [limit.perUser(10, 60_000)],
+      needs: [],
+      ack: 'defer-ephemeral',
+      async handle(inv): Promise<Outcome> {
+        if (inv.space.guildId === null) return { kind: 'silent' };
+        const model = inv.args.choice(MODEL_OPTION.name, BUILD_MODELS);
+        if (!model.ok) return { kind: 'fail', error: model.error };
+        const stored = await svc.setModel(inv.actor.userId, inv.space.guildId, model.value);
+        return stored.ok ? { kind: 'view', view: present.modelSet(stored.value.model, stored.value.repo) } : { kind: 'fail', error: stored.error };
       },
     },
     {

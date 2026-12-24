@@ -27,6 +27,7 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { BUILD_MODEL_IDS } from '#core/models';
 import { SHARED_BUILD_ENVIRONMENT, agentBranchName, buildEnvironmentName, isBuildEnvironmentName } from '#core/text';
 
 const WORKFLOW_PATH = '.github/workflows/agent-implement-request.yml';
@@ -38,7 +39,7 @@ const moduleSource = readFileSync(MODULE_PATH, 'utf8');
 const verifier = readFileSync(VERIFIER_PATH, 'utf8');
 
 /** Every input the bot sends, and which the workflow must therefore declare. */
-const DISPATCH_INPUTS = ['request_id', 'issue_number', 'branch', 'approval_token', 'approval_id', 'approval_issued_at', 'environment_name'] as const;
+const DISPATCH_INPUTS = ['request_id', 'issue_number', 'branch', 'approval_token', 'approval_id', 'approval_issued_at', 'environment_name', 'model'] as const;
 
 test('the workflow declares every input the builder sends', () => {
   for (const name of DISPATCH_INPUTS) {
@@ -182,8 +183,8 @@ test('the approval MAC binds environment_name on BOTH sides', () => {
   );
   assert.match(
     verifier,
-    /f"v2\.\{request_id\}\.\{approval_id\}\.\{issue_number\}\.\{body_sha\}"\s*f"\.\{environment_name\}\.\{approval_issued_at\}\.\{repository\}"/u,
-    'the Python verifier must cover the environment name, in that position of the v2 tuple',
+    /f"v3\.\{request_id\}\.\{approval_id\}\.\{issue_number\}\.\{body_sha\}"\s*f"\.\{environment_name\}\.\{model\}\.\{approval_issued_at\}\.\{repository\}"/u,
+    'the Python verifier must cover the environment name, in that position of the v3 tuple',
   );
   assert.match(
     verifier,
@@ -195,6 +196,47 @@ test('the approval MAC binds environment_name on BOTH sides', () => {
     /^\s+ENVIRONMENT_NAME: \$\{\{ inputs\.environment_name \}\}$/mu,
     'the verify step must pass ENVIRONMENT_NAME through to the verifier',
   );
+});
+
+// ---------------------------------------------------------------------------------------
+// model — the input that decides what they pay
+// ---------------------------------------------------------------------------------------
+
+test('the workflow accepts exactly the model ids the bot can dispatch', () => {
+  // Two lists by necessity: the workflow is the side that does not trust the bot. A family moved to
+  // a new version in one place only would have every build on it refused, or the old id still open.
+  const step = workflow.slice(stepAt('Validate dispatch inputs'), stepAt('Checkout base branch'));
+  const arm = /case "\$MODEL" in\n\s+(\S+)\) ;;\n\s+\*\) echo "::error::bad model"; exit 1 ;;/u.exec(step);
+  assert.ok(arm, 'the validate step must match MODEL against a list and refuse everything else');
+  assert.deepEqual((arm[1] ?? '').split('|'), [...BUILD_MODEL_IDS]);
+  for (const id of BUILD_MODEL_IDS) assert.match(id, /^claude-[a-z0-9-]+$/u, 'no dot (the MAC tuple is dot-joined), no space, no shell character');
+});
+
+test('the agent runs the model the validate step let through, and nothing names one by hand', () => {
+  assert.match(workflow, /echo "model=\$MODEL" >> "\$GITHUB_OUTPUT"/u);
+  assert.match(workflow, /^\s+--model \$\{\{ steps\.validate\.outputs\.model \}\}$/mu);
+  assert.equal([...workflow.matchAll(/--model /gu)].length, 1, 'one --model flag');
+});
+
+test('the approval MAC binds model on BOTH sides, and the signed id is the dispatched id', () => {
+  assert.match(verifier, /model = os\.environ\["MODEL"\]/u, 'read, never defaulted');
+  const verify = workflow.slice(stepAt('Verify the Discord approval'), stepAt('Consume the approval'));
+  assert.match(verify, /^\s+MODEL: \$\{\{ inputs\.model \}\}$/mu, 'the verify step passes MODEL through env:');
+  assert.ok(moduleSource.includes('const model = buildModelId(storedBuildModel(row.model));'), 'one lookup, from the row the card was drawn from');
+  assert.ok(moduleSource.includes('model: actionsToken.enumOf(model, BUILD_MODEL_IDS)'), 'and the same value is dispatched');
+});
+
+test('the agent runs on a pinned Claude Code, installed before any unreviewed branch is checked out', () => {
+  // The version the action bundles is older than the models need; see the comment on the step.
+  const at = stepAt('Install the Claude Code version the models need');
+  assert.ok(at > stepAt('Enforce daily agent-run cap'), 'after every refusal, so an unapproved run installs nothing');
+  assert.ok(at < stepAt('Create the working branch'), 'before a revision checks out the pull request branch');
+  const step = workflow.slice(at, stepAt('Read the approved request'));
+  const version = /CLAUDE_CODE_VERSION: "2\.1\.(\d+)"/u.exec(step);
+  assert.ok(version, 'an exact version, not a range or a tag');
+  assert.ok(Number(version[1]) >= 354, 'Sonnet 5.6 and Opus 5.6 need 2.1.354 or later');
+  assert.doesNotMatch(step, /secrets\./u, 'no credential is in scope while a package is installed');
+  assert.match(workflow, /^\s+path_to_claude_code_executable: \$\{\{ steps\.claude_code\.outputs\.path \}\}$/mu);
 });
 
 // ---------------------------------------------------------------------------------------

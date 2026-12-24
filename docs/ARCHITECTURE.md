@@ -178,12 +178,14 @@ because the failure only ever appears on the day somebody restores.
    distinct allowlists. Asking is not approving.
 9. **The approval gate is enforced on GitHub, not only in the bot.** The dispatch carries an
    HMAC-SHA256 over
-   `v2.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>.<environment_name>.<approval_issued_at>.<repository>`,
+   `v3.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>.<environment_name>.<model>.<approval_issued_at>.<repository>`,
    and `.github/scripts/verify_approval.py` re-checks it before any spend. Without this, "a human
    approved it in Discord" would be a property of the bot alone, and anyone able to dispatch a
    workflow could build any issue — including one they filed themselves.
    Binding the body hash also closes the *approve-then-rewrite* attack: editing the issue after
-   approval invalidates the token. Verified against all three paths (valid, tampered body,
+   approval invalidates the token. Binding the model does the same for the price: the approval is
+   for the model the card named. The model is one of a fixed list, `src/core/models.ts`, which the
+   workflow repeats and a contract test compares. Verified against all three paths (valid, tampered body,
    missing key).
 
    **The token is single-use and expiring.** Dispatch inputs print in plaintext, so the token

@@ -443,13 +443,14 @@ test('findPrForBranch returns null - not an error - while the PR is not open yet
 // fails on every dispatch, at the exact moment a human is watching an approval card.
 // ---------------------------------------------------------------------------------------
 
-/** The v2 tuple, complete. Tests vary one field at a time off this. */
+/** The v3 tuple, complete. Tests vary one field at a time off this. */
 const SIGN_BASE = {
   requestId: '01JBXR4T9K2M8N7P6Q5R4S3T2V',
   approvalId: '0f8fad5b-d9cb-469f-a165-70867728950e',
   issueNumber: 42,
   bodySha256: 'a'.repeat(64),
   environmentName: SHARED_BUILD_ENVIRONMENT,
+  model: 'claude-sonnet-5-6',
   issuedAtSec: 1_700_000_000,
 };
 
@@ -520,6 +521,15 @@ test('signApproval refuses an issue time that is not whole seconds', () => {
   const { port } = buildsAdapter(() => ({ status: 200, body: [] }));
   assert.throws(() => port.signApproval({ ...SIGN_BASE, issuedAtSec: 1_700_000_000.5 }), TypeError);
   assert.throws(() => port.signApproval({ ...SIGN_BASE, issuedAtSec: -1 }), TypeError);
+});
+
+test('a different MODEL produces a different token, which is the price binding', () => {
+  // `model` is a plaintext input that sets what the payer is charged, so an approval given for one
+  // model must be worth nothing with another.
+  const { port } = buildsAdapter(() => ({ status: 200, body: [] }));
+  const sonnet = renderActionsToken(port.signApproval(SIGN_BASE));
+  const opus = renderActionsToken(port.signApproval({ ...SIGN_BASE, model: 'claude-opus-5-6' }));
+  assert.notEqual(sonnet, opus);
 });
 
 test('a different ENVIRONMENT produces a different token, which is the billing binding', () => {
@@ -645,6 +655,15 @@ test('environmentCredentials refuses a name the bot could not have built', async
   assert.equal(stub.requests.length, 0, 'and refused without touching the network');
 });
 
+test('defaultModel reads the variable next to the credential, and refuses a name the bot could not have built', async () => {
+  const { port, stub } = buildsAdapter(() => ({ status: 200, body: { name: 'GUILDWRIGHT_MODEL', value: 'opus' } }));
+  assert.deepEqual(await port.defaultModel('user-111111111111111111'), { ok: true, value: 'opus' });
+  assert.ok(stub.requests[0]?.url.endsWith('/environments/user-111111111111111111/variables/GUILDWRIGHT_MODEL'));
+
+  assert.equal((await port.defaultModel('../../ai-agent')).ok, false);
+  assert.equal(stub.requests.length, 1, 'refused without touching the network');
+});
+
 test('the TypeScript signer and the Python verifier agree on the wire format', async (t) => {
   const { execFileSync } = await import('node:child_process');
   const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs');
@@ -671,10 +690,11 @@ test('the TypeScript signer and the Python verifier agree on the wire format', a
   const approvalId = '0f8fad5b-d9cb-469f-a165-70867728950e';
   const issueNumber = 42;
   const environmentName = buildEnvironmentName('111111111111111111');
+  const model = 'claude-sonnet-5-6';
   const issuedAtSec = 1_700_000_000;
 
   const { port } = buildsAdapter(() => ({ status: 200, body: [] }));
-  const token = renderActionsToken(port.signApproval({ requestId, approvalId, issueNumber, bodySha256, environmentName, issuedAtSec }));
+  const token = renderActionsToken(port.signApproval({ requestId, approvalId, issueNumber, bodySha256, environmentName, model, issuedAtSec }));
 
   const dir = mkdtempSync(join(tmpdir(), 'approval-'));
   const issuePath = join(dir, 'issue.json');
@@ -691,6 +711,7 @@ test('the TypeScript signer and the Python verifier agree on the wire format', a
     ISSUE_NUMBER: String(issueNumber),
     APPROVAL_TOKEN: token,
     ENVIRONMENT_NAME: environmentName,
+    MODEL: model,
     APPROVAL_ISSUED_AT: String(issuedAtSec),
     REPO: 'o/r',
     RUN_CREATED_AT: String(issuedAtSec + 10),
@@ -706,12 +727,21 @@ test('the TypeScript signer and the Python verifier agree on the wire format', a
   // ...and rejects a forged one.
   assert.throws(() => verify({ APPROVAL_TOKEN: 'f'.repeat(64) }), 'the verifier must reject a token it did not derive');
 
-  // ...and rejects a token produced by the PREVIOUS tuple, even over the same facts. The `v2.`
+  // ...and rejects a token produced by the PREVIOUS tuple, even over the same facts. The `v3.`
   // prefix is what makes this certain rather than probable.
-  const v1 = createHmac('sha256', APPROVAL_KEY)
-    .update(`${requestId}.${String(issueNumber)}.${bodySha256}.${environmentName}`, 'utf8')
+  const v2 = createHmac('sha256', APPROVAL_KEY)
+    .update(`v2.${requestId}.${approvalId}.${String(issueNumber)}.${bodySha256}.${environmentName}.${String(issuedAtSec)}.o/r`, 'utf8')
     .digest('hex');
-  assert.throws(() => verify({ APPROVAL_TOKEN: v1 }), 'a v1-shaped token must not verify against the v2 script');
+  assert.throws(() => verify({ APPROVAL_TOKEN: v2 }), 'a v2-shaped token must not verify against the v3 script');
+
+  // THE PRICE BINDING, cross-language: the approved model and no other, and never a default.
+  assert.throws(() => verify({ MODEL: 'claude-opus-5-6' }), 'an approval re-pointed at a dearer model must not verify');
+  const withoutModel: NodeJS.ProcessEnv = { ...env };
+  delete withoutModel.MODEL;
+  assert.throws(
+    () => execFileSync(python, ['.github/scripts/verify_approval.py'], { env: withoutModel, stdio: 'pipe' }),
+    'a missing MODEL must fail closed',
+  );
 
   // THE REPLAY BINDING, cross-language. Each of the three new fields must be covered by the
   // Python side in the same position with the same separator, or signing it buys nothing.

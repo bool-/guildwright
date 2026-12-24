@@ -42,7 +42,8 @@ import { errors, type AppError } from '#core/errors';
 import { redactSecrets } from '#core/text';
 import type { Secret } from '#core/config';
 import type { ClockPort, LoggerPort } from '#core/ports';
-import type { EnvironmentListing, EnvironmentName, SecretName, SecretsPort } from '#core/ports/secrets';
+import { parseBuildModel, type BuildModel } from '#core/models';
+import { DEFAULT_MODEL_VARIABLE, type EnvironmentListing, type EnvironmentName, type SecretName, type SecretsPort } from '#core/ports/secrets';
 import { mapGithubError, readGithubFailure, type GithubRepo } from '#adapters/github/client';
 
 // ---------------------------------------------------------------------------------------
@@ -200,6 +201,38 @@ export function mapSecretsError(cause: unknown, operation: string, nowMs: number
     );
   }
   return mapGithubError(cause, operation, nowMs);
+}
+
+// ---------------------------------------------------------------------------------------
+// The default model
+// ---------------------------------------------------------------------------------------
+
+const ModelVariablePayload = z.object({ value: z.string() });
+
+/**
+ * Read one person's default model. `null` for a 404, which is the ordinary answer: no variable, or
+ * no environment. Anything else throws, for the caller to map.
+ *
+ * WHY A 404 IS NOT PROBED the way `list` probes one: being wrong here costs a default, and the card
+ * names the model it fell back to before anybody approves it.
+ *
+ * Shared by `SecretsPort` (which shows it) and `BuildsPort` (which builds with it), so the two
+ * cannot read different variables. The value is re-parsed: an admin can edit it by hand.
+ */
+export async function readDefaultModel(octokit: Octokit, repo: GithubRepo, environmentName: string): Promise<BuildModel | null> {
+  try {
+    const res = await octokit.request('GET /repos/{owner}/{repo}/environments/{environment_name}/variables/{name}', {
+      owner: repo.owner,
+      repo: repo.repo,
+      environment_name: environmentName,
+      name: DEFAULT_MODEL_VARIABLE,
+    });
+    const parsed = ModelVariablePayload.safeParse(res.data);
+    return parsed.success ? parseBuildModel(parsed.data.value) : null;
+  } catch (cause: unknown) {
+    if (readGithubFailure(cause, 0).status === 404) return null;
+    throw cause;
+  }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -387,6 +420,31 @@ export function createGithubSecrets(input: {
         // Environments permission still reports as a failure rather than as "your credential is
         // gone" to somebody whose credential is still sitting in GitHub.
         return absentOrFailure(false, cause, 'secrets.remove');
+      }
+    },
+
+    async setDefaultModel(env, model): Promise<Result<void, AppError>> {
+      const variable = { owner, repo, environment_name: env, name: DEFAULT_MODEL_VARIABLE, value: model };
+      try {
+        await octokit.request('PATCH /repos/{owner}/{repo}/environments/{environment_name}/variables/{name}', variable);
+        return Ok(undefined);
+      } catch (cause: unknown) {
+        // GitHub has no create-or-update for variables: 404 here means it is not there yet.
+        if (readGithubFailure(cause, clock.now()).status !== 404) return Err(fail(cause, 'secrets.setDefaultModel'));
+      }
+      try {
+        await octokit.request('POST /repos/{owner}/{repo}/environments/{environment_name}/variables', variable);
+        return Ok(undefined);
+      } catch (cause: unknown) {
+        return Err(fail(cause, 'secrets.setDefaultModel'));
+      }
+    },
+
+    async defaultModel(env): Promise<Result<BuildModel | null, AppError>> {
+      try {
+        return Ok(await readDefaultModel(octokit, input.repo, env));
+      } catch (cause: unknown) {
+        return Err(fail(cause, 'secrets.defaultModel'));
       }
     },
 

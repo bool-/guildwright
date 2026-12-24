@@ -28,6 +28,7 @@ import { Err, Ok } from '#core/result';
 import type { AppError } from '#core/errors';
 import { errors } from '#core/errors';
 import type { JsonObject } from '#core/json';
+import type { BuildModel } from '#core/models';
 import type { ActionsToken, HttpsUrl, IssueBody, PlainName, RevisionSection, SafeMarkdown } from '#core/text';
 import type { ChannelId, GuildId, JobId, MessageId, RoleId, UserId } from '#core/ids';
 import type { SurfaceRef, View } from '#core/view';
@@ -750,6 +751,15 @@ export interface BuildsPort {
   environmentCredentials(environmentName: string): Promise<Result<EnvironmentCredentials, AppError>>;
 
   /**
+   * The default model somebody chose with `/credentials model`, read from their build environment.
+   * `null` when they never chose one, when the environment does not exist, or when it holds a name
+   * that is no longer offered. Written by `SecretsPort.setDefaultModel`.
+   *
+   * Like `environmentCredentials`, it refuses a name `buildEnvironmentName` could not have built.
+   */
+  defaultModel(environmentName: string): Promise<Result<BuildModel | null, AppError>>;
+
+  /**
    * Sign an approval so GitHub can verify it WITHOUT trusting this process.
    *
    * WHY IT LIVES ON THE PORT AND NOT IN THE MODULE: the MAC key is a secret. If a module
@@ -758,7 +768,7 @@ export interface BuildsPort {
    * composition root holding the key, and hands modules a finished token they cannot forge.
    *
    * The token covers
-   * `v2.<requestId>.<approvalId>.<issueNumber>.<bodySha256>.<environmentName>.<issuedAtSec>.<repository>`
+   * `v3.<requestId>.<approvalId>.<issueNumber>.<bodySha256>.<environmentName>.<model>.<issuedAtSec>.<repository>`
    * and is re-checked by `.github/scripts/verify_approval.py` before the workflow spends
    * anything. Binding the body digest is what stops "get something harmless approved, then
    * rewrite the issue".
@@ -782,6 +792,10 @@ export interface BuildsPort {
    * covered the field that decides who pays. The MAC key lives only in the bot and in the
    * `ai-agent` environment, so binding the name makes the choice of payer unforgeable.
    *
+   * WHY `model` IS IN THE TUPLE: it is a plaintext input too, and it sets the price. The approver
+   * and any sponsor agreed to the model the card named, so a dispatcher must not be able to keep
+   * the approval and swap in a dearer one.
+   *
    * `bodySha256` MUST be the digest of the body AS GITHUB RETURNS IT — use
    * `IssuesPort.bodySha256`, never a hash of the string this process sent, or the two sides
    * disagree the first time GitHub normalises anything and every build is rejected.
@@ -794,6 +808,8 @@ export interface BuildsPort {
     readonly bodySha256: string;
     /** Exactly the string sent as the `environment_name` input. Built by `buildEnvironmentName`. */
     readonly environmentName: string;
+    /** Exactly the string sent as the `model` input: a full id from `buildModelId`. */
+    readonly model: string;
     /** Unix seconds, exactly the number sent as the `approval_issued_at` input. */
     readonly issuedAtSec: number;
   }): ActionsToken;

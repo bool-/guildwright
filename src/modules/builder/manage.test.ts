@@ -86,6 +86,7 @@ function seedForOther(h: Harness, issueNumber: number, requesterId = OTHER): str
       dispatchAttempts: 0,
       succeededAt: null,
       surfaceJson: null,
+      model: null,
     },
     NOW,
     SEED_SLOTS,

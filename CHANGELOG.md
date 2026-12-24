@@ -6,6 +6,37 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
+## 4.0.0 (unreleased)
+
+### Requesters choose the model that builds their request
+
+- **The default is now Sonnet 5.6** (`claude-sonnet-5-6`), up from Sonnet 5.5, at the same price.
+- **`/request new model:`** picks `sonnet`, `opus` (Opus 5.6) or `haiku` (Haiku 5.5, cheap, may
+  fail) for one request. **`/credentials model`** sets your own default in a server. It is kept as a
+  plain variable in your GitHub environment, next to your credential, and `/credentials clear`
+  removes it. `/credentials status` shows it.
+- **The approval card names the model**, so an approver and a sponsor see it before they click. A
+  retry or a revision keeps it. A request filed before the upgrade builds on the default.
+- **The approval covers the model.** It is part of the signed tuple, and the workflow accepts only
+  the ids in its own list, so an approved run cannot be moved to a dearer model.
+- **The workflow installs Claude Code 2.1.358 itself.** Sonnet 5.6 and Opus 5.6 need 2.1.354 or
+  later, and the pinned `claude-code-action` installs 2.1.258.
+- BREAKING: the workflow has a new required input, `model`.
+- BREAKING: the approval MAC is `v3` and covers the model between the environment name and the issue
+  time. `BuildsPort.signApproval` takes `model`.
+- BREAKING: `BuildsPort.defaultModel`, `SecretsPort.setDefaultModel` and `SecretsPort.defaultModel`
+  are new required methods.
+- BREAKING: `template/.github/workflows/agent-implement-request.yml` and
+  `template/.github/scripts/verify_approval.py` changed. A module repository must run
+  `guildwright template apply` after upgrading, or the per-dispatch gate check refuses builds as
+  drifted.
+
+### Upgrading
+
+1. In each module repository: upgrade the engine, run `npx guildwright template apply`, and merge the
+   result to the branch builds run from.
+2. Restart the bot. Builder migration `0008_model.sql` runs by itself. No new GitHub permission.
+
 ## 3.0.0
 
 Two security fixes. Both need an operator step on upgrade; see "Upgrading" at the end of this entry.

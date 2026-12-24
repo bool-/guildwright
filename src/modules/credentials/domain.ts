@@ -41,6 +41,7 @@ import { errors, userMessage, type AppError } from '#core/errors';
 import { toEnum, toMarkdown, toSecret, type UserText } from '#core/text';
 import { MAX_AUTOCOMPLETE_CHOICES, type AutocompleteChoice } from '#core/module';
 import type { GuildId, UserId } from '#core/ids';
+import { DEFAULT_BUILD_MODEL, type BuildModel } from '#core/models';
 import type { Audit } from '#core/ports/audit';
 import { builderGuildNotAllowedError, repoFullName, type RepoRef, type RepoScoped, type ReposPort } from '#core/ports/repos';
 import {
@@ -55,6 +56,8 @@ import {
 /** What `/credentials status` learned. `names` is empty when nothing is stored. */
 export interface CredentialStatus {
   readonly names: readonly SecretName[];
+  /** What their builds run on when a request names no model. `null`: it could not be read. */
+  readonly model: BuildModel | null;
 }
 
 const WHAT_WE_EXPECTED =
@@ -186,7 +189,30 @@ export class RepositoryCredentials {
       const parsed = toSecretName(raw);
       if (parsed.ok) names.push(parsed.value);
     }
-    return Ok({ names });
+    // Nothing stored means no default either: `/credentials model` needs a credential first.
+    if (names.length === 0) return Ok({ names, model: DEFAULT_BUILD_MODEL });
+    // A failure here does not hide the answer that matters, which credentials are stored.
+    const model = await this.secrets.defaultModel(env.value);
+    return Ok({ names, model: model.ok ? (model.value ?? DEFAULT_BUILD_MODEL) : null });
+  }
+
+  /**
+   * "Use this model for my builds."
+   *
+   * REFUSED WITH NOTHING STORED, and not only because it would have no effect: the default lives in
+   * the same environment as the credential, and an environment holding no credential reads as a
+   * revoked one, which blocks its owner's builds.
+   */
+  async setModel(actorId: UserId, guildId: string | null, model: BuildModel): Promise<Result<void, AppError>> {
+    const env = userEnvironmentName(actorId);
+    if (!env.ok) return env;
+    const listed = await this.secrets.list(env.value);
+    if (!listed.ok) return listed;
+    if (!listed.value.names.some((name) => toSecretName(name).ok)) return Err(noCredentialForModelError());
+    const stored = await this.secrets.setDefaultModel(env.value, model);
+    if (!stored.ok) return stored;
+    this.audit.record({ action: 'credentials.model', actorId, guildId, detail: { model, repo: this.repo } });
+    return Ok(undefined);
   }
 
   /**
@@ -306,6 +332,16 @@ export function repoChangedError(): AppError {
   );
 }
 
+/** `/credentials model` from somebody with nothing stored in this server's repository. */
+export function noCredentialForModelError(): AppError {
+  return errors.conflict(
+    'no_credential',
+    'You have no build credentials stored for this server, so there is no default to set.',
+    'Run /credentials set first. For a single request, use the model option on /request new.',
+    'no_credential',
+  );
+}
+
 /** Where one `/credentials set` goes. */
 export interface CredentialTarget {
   readonly repo: RepoRef;
@@ -316,6 +352,12 @@ export interface CredentialTarget {
 /** `set`'s answer: the secret name, and the repository when there is more than one to tell apart. */
 export interface StoredCredential {
   readonly name: SecretName;
+  readonly repo: RepoLabel | null;
+}
+
+/** `model`'s answer: the choice, and the repository when there is more than one to tell apart. */
+export interface StoredModel {
+  readonly model: BuildModel;
   readonly repo: RepoLabel | null;
 }
 
@@ -526,6 +568,16 @@ export class CredentialService {
       );
     }
     return Ok({ kind: 'each', rows });
+  }
+
+  /** `model`: in the server's own repository, like that server's builds. */
+  async setModel(actorId: UserId, guildId: GuildId, model: BuildModel): Promise<Result<StoredModel, AppError>> {
+    const repo = this.serverRepo(guildId);
+    if (!repo.ok) return repo;
+    const store = this.store(repo.value);
+    if (!store.ok) return store;
+    const stored = await store.value.setModel(actorId, guildId, model);
+    return stored.ok ? Ok({ model, repo: this.label(repo.value) }) : stored;
   }
 
   /**

@@ -41,6 +41,7 @@ import type {
 import { UNKNOWN_BUILD, UNKNOWN_GITHUB_AUTH, isRepositoryVariableName, toRepositoryVariable } from '#core/ports';
 import { errors } from '#core/errors';
 import type { Secret } from '#core/secret';
+import type { BuildModel } from '#core/models';
 import type { ChannelId, JobId } from '#core/ids';
 import type { SurfaceRef, View } from '#core/view';
 import { SHARED_BUILD_ENVIRONMENT, actionsToken, parseHttpsUrl, renderIssueBody, renderPlainName, renderRevisionSection } from '#core/text';
@@ -504,6 +505,8 @@ export interface FakeBuilds extends BuildsPort {
    * anything" looks like to the builder.
    */
   readonly environments: Map<string, readonly BuildCredentialName[]>;
+  /** Default models by environment name. Empty by default: nobody has chosen one. */
+  readonly defaultModels: Map<string, BuildModel>;
   /**
    * What `runsSince` reports: how many agent runs the repository has already spent in the
    * current window.
@@ -572,10 +575,12 @@ export function fakeBuilds(): FakeBuilds {
   // BOUND TO A LOCAL rather than returned as a bare literal, because `runsSince` has to read
   // the field as it is AT CALL TIME - a test seeds `builds.runsToday` after construction, and a
   // closure over the initial value would report zero forever while looking correct.
+  const defaultModels = new Map<string, BuildModel>();
   const builds: FakeBuilds = {
     dispatched,
     signed,
     environments,
+    defaultModels,
     cancelled,
     finishedRuns,
     variables,
@@ -667,6 +672,9 @@ export function fakeBuilds(): FakeBuilds {
         credentials: found ?? [],
       });
     },
+    async defaultModel(environmentName) {
+      return Ok(defaultModels.get(environmentName) ?? null);
+    },
     signApproval(sign) {
       signed.push({ ...sign });
       return actionsToken.sha('a'.repeat(64));
@@ -709,6 +717,8 @@ export interface FakeSecrets extends SecretsPort {
   readonly environments: readonly string[];
   readonly written: readonly string[];
   readonly writes: readonly { readonly env: string; readonly name: SecretName; readonly credential: Secret }[];
+  /** Default models by environment. Deleting the environment forgets its entry, as GitHub does. */
+  readonly models: ReadonlyMap<string, BuildModel>;
   /** Environments handed to `deleteEnvironment` that actually existed. */
   readonly cleared: readonly string[];
   /** Create the environment and put a name in it - the state after a successful `set`. */
@@ -735,6 +745,7 @@ export function fakeSecrets(): FakeSecrets {
   const written: string[] = [];
   const writes: { env: string; name: SecretName; credential: Secret }[] = [];
   const cleared: string[] = [];
+  const models = new Map<string, BuildModel>();
   const failures: AppError[] = [];
   const targeted = new Map<keyof SecretsPort, AppError[]>();
   /** A method-targeted failure wins over the positional queue, so the two can be mixed. */
@@ -752,6 +763,7 @@ export function fakeSecrets(): FakeSecrets {
     written,
     writes,
     cleared,
+    models,
     seed(env, name) {
       create(env);
       const set = names.get(env) ?? new Set<SecretName>();
@@ -801,6 +813,18 @@ export function fakeSecrets(): FakeSecrets {
       if (failure !== undefined) return Err(failure);
       return Ok(names.get(env)?.delete(name) ?? false);
     },
+    setDefaultModel: async (env, model) => {
+      const failure = nextFailure('setDefaultModel');
+      if (failure !== undefined) return Err(failure);
+      // GitHub answers 404 for a variable on an environment that does not exist.
+      if (!environments.includes(env)) return Err(errors.notFound('environment', 'Store a credential first.'));
+      models.set(env, model);
+      return Ok(undefined);
+    },
+    defaultModel: async (env) => {
+      const failure = nextFailure('defaultModel');
+      return failure === undefined ? Ok(models.get(env) ?? null) : Err(failure);
+    },
     deleteEnvironment: async (env) => {
       const failure = nextFailure('deleteEnvironment');
       if (failure !== undefined) return Err(failure);
@@ -808,6 +832,7 @@ export function fakeSecrets(): FakeSecrets {
       if (existed) cleared.push(env);
       destroy(env);
       names.delete(env);
+      models.delete(env);
       return Ok(existed);
     },
   };

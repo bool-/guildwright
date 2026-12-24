@@ -393,11 +393,12 @@ test('a mis-cased .env starts with a notice, and approvals are signed with GitHu
     issueNumber: 7,
     bodySha256: 'f'.repeat(64),
     environmentName: 'user-111111111111111111',
+    model: 'claude-sonnet-5-6',
     issuedAtSec: 1_700_000_000,
   };
   const token = b.adapter.builds.signApproval(sign);
   const expected = createHmac('sha256', HMAC_KEY)
-    .update(['v2', sign.requestId, sign.approvalId, '7', sign.bodySha256, sign.environmentName, '1700000000', 'O/R'].join('.'), 'utf8')
+    .update(['v3', sign.requestId, sign.approvalId, '7', sign.bodySha256, sign.environmentName, sign.model, '1700000000', 'O/R'].join('.'), 'utf8')
     .digest('hex');
   assert.equal(renderActionsToken(token), expected, "the tuple ends in GitHub's full_name, not the .env pair");
 });
