@@ -315,6 +315,35 @@ test('/access list says who can grant those keys, and marks a grant that does no
   assert.match(text, /Only the bot owner can grant `builder\.approve`, and only to a user/u);
 });
 
+test('/access list, end to end: a grant a server manager made before the rule is shown as ignored and not as a grant', () => {
+  const db = createTestDb();
+  const clock = manualClock();
+  const logger = silentLogger();
+  const catalog = catalogOf(SHIPPED);
+  const deps = { db, clock, logger, settings: createSettings({ db, clock, logger }), fallbacks: fallbacksFromCatalog(catalog), operatorId: OPERATOR };
+  const BOB = userId('200000000000000003');
+  // Before the upgrade the key was a server manager's to grant.
+  assert.ok(createAccess({ ...deps, operatorGranted: () => false }).grantByKey(GUILD, 'builder.approve', { kind: 'user', id: ALICE }, ADMIN).ok);
+  const access = createAccess({ ...deps, operatorGranted: operatorGrantedFromCatalog(catalog) });
+  assert.ok(access.grantByKey(GUILD, 'builder.approve', { kind: 'user', id: BOB }, OPERATOR).ok);
+
+  const row = new AccessAdminService(access, catalog, fakeAudit()).overview(GUILD).find((r) => r.permKey === 'builder.approve');
+  assert.deepEqual(row?.subjects, [{ kind: 'user', id: BOB }], 'only the operator\'s grant is a grant');
+  assert.deepEqual(row?.ignored, [{ kind: 'user', id: ALICE }]);
+  assert.equal(row?.operatorOnly, true);
+  const text = viewText(present.overview(row === undefined ? [] : [row]));
+  assert.ok(text.includes(`user:${ALICE} (ignored)`), text);
+  assert.ok(!text.includes(`user:${BOB} (ignored)`), text);
+});
+
+test('who may grant a key is resolved FAIL CLOSED: a value the engine does not know is the operator\'s', () => {
+  const key = (permKey: string, grantableBy?: string): CatalogPermission => ({
+    moduleId: 'm', key: permKey, permKey, summary: 's', fallback: 'nobody', ...(grantableBy === undefined ? {} : { grantableBy: grantableBy as 'operator' }),
+  });
+  const operatorOnly = operatorGrantedFromCatalog(catalogOf([key('m.a'), key('m.b', 'server-manager'), key('m.c', 'operator'), key('m.d', 'Operator')]));
+  assert.deepEqual(['m.a', 'm.b', 'm.c', 'm.d'].map(operatorOnly), [false, false, true, true]);
+});
+
 // ---------------------------------------------------------------------------------------
 // Revoking
 // ---------------------------------------------------------------------------------------

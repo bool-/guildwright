@@ -46,7 +46,7 @@ import type { ChannelId, JobId } from '#core/ids';
 import type { SurfaceRef, View } from '#core/view';
 import { SHARED_BUILD_ENVIRONMENT, actionsToken, parseHttpsUrl, renderIssueBody, renderPlainName, renderRevisionSection } from '#core/text';
 import { Err } from '#core/result';
-import { createRepoSet, createReposPort, repoScoped, type BuilderGuildAccess, type RepoScoped, type RepoSet, type RepoSetEntry, type ReposPort } from '#core/ports/repos';
+import { createRepoSet, createReposPort, repoScoped, type BuilderGuildAccess, type GuildMapping, type RepoScoped, type RepoSet, type RepoSetEntry, type ReposPort } from '#core/ports/repos';
 import type { GuildId } from '#core/ids';
 
 /** WHY the fake records statements: the ownership test asserts on the exact text. */
@@ -265,7 +265,7 @@ export function fakeRepoSet(entries: readonly RepoSetEntry[] = [{ key: 'default'
  */
 export function fakeRepos(
   set: RepoSet = fakeRepoSet(),
-  mapping?: (guildId: GuildId) => string | null,
+  mapping?: GuildMapping,
   builderAccess: (guildId: GuildId) => BuilderGuildAccess = () => ({ allowed: true, via: 'configured' }),
 ): ReposPort {
   return createReposPort(set, mapping, undefined, builderAccess);

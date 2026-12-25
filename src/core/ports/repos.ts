@@ -163,7 +163,7 @@ export function createRepoSet(entries: readonly RepoSetEntry[]): Result<RepoSet,
 /**
  * Where a guild's NEW requests land, and why (RFC-001 7.2, 7.3).
  *
- * FOUR ARMS, because each one is a different sentence to a different person:
+ * FIVE ARMS, because each one is a different sentence to a different person:
  *
  *  - `mapped`  `/repo use` linked this guild to a configured repository.
  *  - `default` no link; the set's `"default": true` repository (with one repository, the only one).
@@ -171,13 +171,32 @@ export function createRepoSet(entries: readonly RepoSetEntry[]): Result<RepoSet,
  *              default: which repository a guild's requests land in is the operator's trust
  *              decision (7.2), so a removed repository must not silently hand the guild to
  *              another of the operator's repositories. Refused until somebody re-links it.
+ *  - `ignored` a link made by somebody who may not choose this guild's repository (`LinkCounts`).
+ *              Refused, and NOT the default, for the same reason: the guild was meant to build
+ *              somewhere, and only the operator can say where.
  *  - `none`    no link and no default: refused with the unmapped sentence (7.3).
  */
 export type GuildRepoTarget =
   | { readonly kind: 'mapped'; readonly repo: RepoRef }
   | { readonly kind: 'default'; readonly repo: RepoRef }
   | { readonly kind: 'stale'; readonly key: string }
+  | { readonly kind: 'ignored'; readonly key: string; readonly linkedBy: string | null }
   | { readonly kind: 'none' };
+
+/** A stored link that does not count: where it points, and who made it (null: the row does not say). */
+export interface IgnoredRepoLink {
+  readonly key: string;
+  readonly linkedBy: string | null;
+}
+
+/** What a guild is linked to: a repository key, a link that does not count, or nothing. */
+export type GuildMapping = (guildId: GuildId) => string | IgnoredRepoLink | null;
+
+/**
+ * Whether a link this user made counts in this guild NOW. The composition root answers from the
+ * access adapter: the operator, or somebody holding a grant of `repos.manage` that counts.
+ */
+export type LinkCounts = (guildId: GuildId, linkedBy: string) => boolean;
 
 /**
  * Whether builds may be started from one guild, and which piece of the OPERATOR's configuration
@@ -222,7 +241,7 @@ export interface RepoActivityReport extends RepoActivity {
 export interface ReposPort {
   /** The configured set, in configuration order. Never empty. */
   all(): readonly RepoRef[];
-  /** The guild's mapping, else the default repository, else null. A stale mapping is null. */
+  /** The guild's mapping, else the default repository, else null. A stale or ignored mapping is null. */
   resolve(guildId: GuildId): RepoRef | null;
   /** `resolve`, with the reason: which arm of the routing rule answered. */
   target(guildId: GuildId): GuildRepoTarget;
@@ -243,9 +262,9 @@ export type Repos = ReposPort;
 /**
  * Build the port over a minted set.
  *
- * `mapping` returns the KEY a guild is linked to (`repo.target`), or null. A key that is no
- * longer configured is `stale`: re-validated on the way back out, and answered with neither a
- * ref of some other set nor the default (see `GuildRepoTarget`).
+ * `mapping` returns the KEY a guild is linked to (`repo.target`), or null, or a link that does not
+ * count. A key that is no longer configured is `stale`: re-validated on the way back out, and
+ * answered with neither a ref of some other set nor the default (see `GuildRepoTarget`).
  *
  * `activity` is late-bound: the port exists before the modules that report through it are
  * installed, so the composition root passes a function over the installed set.
@@ -255,12 +274,13 @@ export type Repos = ReposPort;
  */
 export function createReposPort(
   set: RepoSet,
-  mapping: (guildId: GuildId) => string | null = noGuildMapping,
+  mapping: GuildMapping = noGuildMapping,
   activity: () => readonly RepoActivityReport[] = noActivity,
   builderAccess: (guildId: GuildId) => BuilderGuildAccess = noBuilderGuild,
 ): ReposPort {
   const target = (guildId: GuildId): GuildRepoTarget => {
     const mapped = mapping(guildId);
+    if (mapped !== null && typeof mapped !== 'string') return { kind: 'ignored', key: mapped.key, linkedBy: mapped.linkedBy };
     if (mapped !== null) {
       const hit = set.byKey(mapped);
       return hit === null ? { kind: 'stale', key: mapped } : { kind: 'mapped', repo: hit };
@@ -337,9 +357,21 @@ export function readRepoLinkAuthor(settings: SettingsReader, guildId: GuildId): 
   return typeof by === 'string' ? by : null;
 }
 
-/** The mapping function `createReposPort` takes, over the settings port. */
-export function repoTargetReader(settings: SettingsReader): (guildId: GuildId) => string | null {
-  return (guildId) => readRepoTarget(settings, guildId);
+/**
+ * The mapping function `createReposPort` takes, over the settings port.
+ *
+ * WHO MADE THE LINK IS ASKED ON EVERY READ, as the access adapter asks it of a grant. `repos.manage`
+ * used to be a server manager's to grant, so a stored link may be one they made for themselves; and
+ * a link must not outlive the right of whoever made it. A row that names nobody does not count
+ * either: core migration 0003 filled in every author the audit log could prove.
+ */
+export function repoTargetReader(settings: SettingsReader, counts: LinkCounts): GuildMapping {
+  return (guildId) => {
+    const key = readRepoTarget(settings, guildId);
+    if (key === null) return null;
+    const linkedBy = readRepoLinkAuthor(settings, guildId);
+    return linkedBy !== null && counts(guildId, linkedBy) ? key : { key, linkedBy };
+  };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -359,8 +391,8 @@ export function repoTargetReader(settings: SettingsReader): (guildId: GuildId) =
  *
  *  - `configured`: the guild id is in the bot's own environment;
  *  - `operator-link`: the guild's `/repo use` link was made by the application owner. A link made
- *    by anybody else still routes requests, but it does NOT allow them: being trusted to choose
- *    the repository is not being trusted to turn builds on.
+ *    by somebody they granted `repos.manage` routes requests, but it does NOT allow them: being
+ *    trusted to choose the repository is not being trusted to turn builds on.
  *
  * `allowedGuildIds` (`DISCORD_ALLOWED_GUILD_IDS`, null when unset) outranks a link: a request
  * approved in a server the operator has since taken off that list must not still be dispatched.

@@ -157,8 +157,8 @@ A server may build when any one of these is true:
 
 - its id is in `BUILDER_GUILD_IDS`;
 - it is `DISCORD_DEV_GUILD_ID`;
-- the account in `DISCORD_OWNER_ID` ran `/repo use` in it (section 8). A link made by anybody
-  else chooses the repository but does not allow building.
+- the account in `DISCORD_OWNER_ID` ran `/repo use` in it (section 8). A link made by a user you
+  granted `repos.manage` chooses the repository but does not allow building.
 
 Everywhere else, `/request new`, `/request retry`, `/request revise`, Sponsor, Approve and
 `/credentials set` are refused with the id to add, and a build approved earlier is not dispatched.
@@ -173,19 +173,26 @@ account alone (section 7).
 
 Turning Public Bot off stops new invitations. It does not remove the bot from a server it is
 already in. To do that, set `DISCORD_ALLOWED_GUILD_IDS` in `.env` to the ids of every server you
-mean to serve, comma-separated, and restart. In any other server the bot then answers nothing, and
-it **leaves**: the unlisted ones at startup, and a new one as soon as it is added.
+mean to serve, comma-separated, and restart. In any other server the bot then ignores every command,
+click and message, and it **leaves**: the unlisted ones at startup, and a new one as soon as it is
+added.
 
 - `BUILDER_GUILD_IDS` and `DISCORD_DEV_GUILD_ID` count as listed. **A server you only linked with
   `/repo use` does not**: add its id here as well, or the bot leaves it and dispatches nothing more
   for it.
 - **Leaving cannot be undone from the bot.** Somebody who manages the server has to invite it again.
-  So if the list matches *none* of the servers the bot is in, it assumes a mistyped id: it stays in
-  all of them, answers in none, and logs an error.
+  So at startup it leaves nothing unless it is in **every** server listed, the two variables above
+  included. An id it is not in may be a typo for a server it is about to leave, so it logs an error
+  naming that id, stays where it is, and still ignores the unlisted servers. Correct the id, or
+  remove it if the bot is no longer in that server, and restart.
+- While the bot is still in an unlisted server, a request that was already open there can still
+  expire or finish, and its card is updated or posted. Nothing new is dispatched.
 - Unset, the bot serves every server that adds it, and logs a warning when it is in more than one.
   Nothing is left and nothing is refused, so a one-server install needs no change. Set but empty is
   refused at boot, because it could mean either.
-- Direct messages have no server, so the list does not affect them. Builds cannot be started there.
+- Direct messages have no server, so the list does not affect them. Builds cannot be started there,
+  but anybody who can message the bot can still use `/credentials set`, which stores their own
+  credential in a GitHub environment of your repository.
 
 ### Invite it to your server
 
@@ -493,7 +500,7 @@ Every refusal to start begins `guildwright cannot start:`, so that is the line t
 | `DISCORD_CLIENT_ID` | **yes** | | The application id (section 3). |
 | `DISCORD_OWNER_ID` | **yes** | | Your user id: the one account that can always act, with no grants. |
 | `DISCORD_DEV_GUILD_ID` | no | | Register commands to this one server, instantly, instead of globally. Leave it out in production; never set it empty. Also allows that server to build. |
-| `DISCORD_ALLOWED_GUILD_IDS` | no | every server | Comma-separated ids of the only servers the bot serves; it ignores and leaves any other (section 3). `BUILDER_GUILD_IDS` and `DISCORD_DEV_GUILD_ID` count as listed. Never set it empty. |
+| `DISCORD_ALLOWED_GUILD_IDS` | no | every server | Comma-separated ids of the only servers the bot serves; it ignores any other and leaves it, unless an id listed here is one the bot is not in (section 3). `BUILDER_GUILD_IDS` and `DISCORD_DEV_GUILD_ID` count as listed. Never set it empty. |
 | `BUILDER_GUILD_IDS` | to build | none | Comma-separated ids of the servers that may build (section 3). Unset allows only `DISCORD_DEV_GUILD_ID` and servers the owner linked with `/repo use`. |
 | `DISCORD_MESSAGE_CONTENT` | no | `false` | Request the privileged MessageContent intent. Only for a module with a `$prefix` message hook; with a hook and this off, the bot refuses to start. |
 | `GITHUB_APP_ID` | App mode | | The App ID (section 4a). |
@@ -625,14 +632,14 @@ moves the first, not the second — which is why the workflow's daily run cap st
 |---|---|
 | `/request list` | Your requests in this server, newest first: the state each is in, how long it has been there, and the links (issue, run, pull request) that state has produced. Anyone holding `builder.approve` sees everyone's. |
 | `/request cancel` | Withdraws a request of yours (an approver may withdraw anybody's). The issue is closed `not_planned`, the card is rewritten with its buttons disabled, and the concurrency slot is freed immediately. If it is already building, the bot also **asks GitHub to cancel the run**, so a build you no longer want stops spending your credits rather than only stopping being watched. |
-| `/request retry` | Runs a **failed** build again, or puts an **expired** request back in front of an approver, reopening its issue — without retyping and without a second issue. |
+| `/request retry` | Puts a **failed** or **expired** request back in front of an approver on a new card, reopening its issue — without retyping and without a second issue. A failed build runs again at once when the person retrying could approve it: they hold `builder.approve`, and it is not their own request (unless `allowSelfApproval` is on). |
 | `/request revise` | Asks the agent to change the **open pull request** a request produced: `/request revise id:<id> feedback:<what to change>`. The feedback is appended to the issue as a `## Revision <n>` section, goes back in front of an approver on a new card, and once approved the agent checks out the same branch and pushes to the same pull request. Only the requester can revise, because the revision runs on their credentials. |
 
 - **A retry is a fresh request for spend purposes.** It re-checks the requester's credential, the
   concurrency caps and the daily build cap, it is rate-limited like a submission, and it is bounded
-  by `maxRetries`. A failed build is re-dispatched with a freshly minted approval id; an expired
-  request was never approved, so it goes back to `awaiting_approval` on a new card and a human
-  still has to click Approve.
+  by `maxRetries`. Unless the person retrying could approve it themselves, it goes back to
+  `awaiting_approval` on a new card and a human still has to click Approve. An expired request
+  always does, because it was never approved.
 - **Retry is offered for failures, not for outcomes you dislike.** A request that reached
   `pr_open` or `done` produced a pull request or a documented refusal. When the pull request is
   close but not right, `/request revise` says what to change; for something else entirely, open a
@@ -678,7 +685,8 @@ Pick one:
   ```
 
   No restart, no `.env` edit. **You have to run this one yourself**, from the `DISCORD_OWNER_ID`
-  account: an approver starts an agent in your repository, so a server manager cannot appoint one.
+  account, **in the server the approver is for**, so that account has to be a member of it: an
+  approver starts an agent in your repository, so a server manager cannot appoint one.
   It takes a user, not a role, because server managers decide who holds a role.
 
 - **Have a second person file the request.** You can approve anyone else's.
@@ -712,6 +720,7 @@ All three are ephemeral, guild-only, and gated on `access.manage` (fallback `gui
   "granted to" column is `-` works for **no one** — not even a server manager. That is the state
   `builder.approve` and `repos.manage` ship in, deliberately.
 - **Those two keys are granted by the bot owner alone** (`DISCORD_OWNER_ID`), and only to a user.
+  Grants are per server, so the owner has to be a member of a server to appoint anybody there.
   Anybody else who holds `access.manage` can list and revoke them but not grant them. A grant that
   was made some other way, for example before this rule existed, is marked `(ignored)` on
   `/access list` and does not count.
@@ -821,6 +830,11 @@ needs:
 | `/repo use key:<key>` | the operator, and users they granted `repos.manage` | Links this server to one configured repository. New requests from the server are filed and built there. Run by `DISCORD_OWNER_ID`, it also allows the server to build (section 3). |
 | `/repo show` | server admins by default (`repos.view`) | The link, the repository's health, how many of its builds are dispatched against `maxConcurrentPerRepo`, today's runs against the daily cap, and whether its `AGENT_DAILY_RUN_CAP` agrees. |
 | `/repo clear` | `repos.manage` | Removes the link (the server falls back to the default repository, if any). Refused while the server has a request in flight. |
+
+**A link counts only while whoever made it may choose the repository**: you, or a user who still
+holds a `repos.manage` grant that you made. Any other link is ignored, and the server builds nothing
+until it is linked again; it does not fall back to the default repository. The boot log names each
+ignored link, and `/repo show` says so. To fix one, run `/repo use` in that server.
 
 Run `/repo use` in each server that should not build in the default repository. **A request stays
 in the repository it was filed in:** re-linking a server mid-build does not move a build, a
@@ -1258,6 +1272,16 @@ version without `BUILDER_GUILD_IDS`, this is the one setting to add.
 Since 4.0.0 only a grant made by the `DISCORD_OWNER_ID` account, to a user, counts. The boot log
 names every grant that stopped counting, and `/access list` marks it `(ignored)`. Run `/access grant
 permission:builder.approve user:@them` again from that account.
+
+**A server's `/repo use` link is ignored, or an approved request came back for approval.**
+Both mean the person who made the link, or clicked Approve, may no longer do that: you did not grant
+them the key, or you revoked it. Run `/repo use` in that server yourself (section 8), or
+grant the approver `builder.approve` again and approve the new card.
+
+**"this bot is not in every server it is told to serve".**
+An id in `DISCORD_ALLOWED_GUILD_IDS`, `BUILDER_GUILD_IDS` or `DISCORD_DEV_GUILD_ID` is mistyped, or
+the bot is not in that server (yet). Until every id checks out it leaves no server at startup. The
+log line names the ids (section 3).
 
 **The bot left a server, or does not answer in one.**
 `DISCORD_ALLOWED_GUILD_IDS` is set and does not list it (section 3). The log line names the server

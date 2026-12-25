@@ -80,12 +80,15 @@ export function fallbacksFromCatalog(catalog: CatalogPort): FallbackResolver {
   };
 }
 
-/** Whether a key is declared `grantableBy: 'operator'`. A function for the same reason. */
+/** Whether only the operator may grant a key. A function for the same reason. */
 export type OperatorGrantedResolver = (permKey: string) => boolean;
 
-/** Build it from the boot catalog, beside the fallbacks. */
+/**
+ * Build it from the boot catalog, beside the fallbacks. FAILS CLOSED: a value that is
+ * neither absent nor `'server-manager'` counts as the operator's. The registry already refuses one it does not know.
+ */
 export function operatorGrantedFromCatalog(catalog: CatalogPort): OperatorGrantedResolver {
-  return (permKey) => catalog.permissions().some((p) => p.permKey === permKey && p.grantableBy === 'operator');
+  return (permKey) => catalog.permissions().some((p) => p.permKey === permKey && (p.grantableBy ?? 'server-manager') !== 'server-manager');
 }
 
 /** Everything `checkSelfApproval` needs beyond a normal check. */
@@ -109,6 +112,12 @@ export interface AccessControl extends AccessPort {
   checkSelfApproval(input: SelfApprovalInput): AccessDecision;
   /** Drop the grant cache for one guild, or all of them. */
   invalidate(guildId?: GuildId): void;
+  /**
+   * Does this user hold a key in this guild NOW, on their own account - the operator, or a counting
+   * grant to them by name? For a decision recorded earlier, where there is nobody to take roles or
+   * server permissions from. `false` for a key no module declares, except for the operator.
+   */
+  userHolds(guildId: GuildId, permKey: string, userId: string): boolean;
   /** Every stored row, in any guild, that no longer counts. For the boot warning. */
   ignoredGrants(): readonly (Grant & { readonly guildId: string })[];
 }
@@ -172,8 +181,9 @@ export function createAccess(deps: AccessDeps): AccessControl {
     if (isPublic(ref)) return { allowed: true, layer: 'L2-fallback' };
 
     // L0. One person, named in config. Deliberately above the allow-list so an operator can
-    // always recover a guild whose grants were revoked by mistake.
-    if (subject.isAppOwner) return { allowed: true, layer: 'L0-owner' };
+    // always recover a guild whose grants were revoked by mistake. The id is compared too, for a
+    // caller with no interaction to take the flag from: the build job re-checking who approved.
+    if (subject.isAppOwner || subject.userId === operatorId) return { allowed: true, layer: 'L0-owner' };
 
     // L1. Allow-lists are per guild, so in a DM there is nothing to read - which is the point
     // of the DM branch below, not an oversight.
@@ -354,6 +364,13 @@ export function createAccess(deps: AccessDeps): AccessControl {
 
     list(guildId: GuildId): readonly Grant[] {
       return grantsFor(guildId).map((g) => (isIgnored(g) ? { ...g, ignored: true } : g));
+    },
+
+    userHolds(guildId: GuildId, permKey: string, userId: string): boolean {
+      if (userId === operatorId) return true;
+      const ref = refFromKey(permKey);
+      const user = toUserId(userId);
+      return ref.ok && user.ok && check(guildId, ref.value, { userId: user.value, roleIds: [], memberPermissions: 0n, isAppOwner: false }).allowed;
     },
 
     ignoredGrants() {

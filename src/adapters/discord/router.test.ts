@@ -2148,7 +2148,7 @@ test('/repo use by a server admin WITHOUT the grant is denied before the handler
   ]);
   ok(set.ok);
   if (!set.ok) return;
-  const repos = createReposPort(set.value, repoTargetReader(settings));
+  const repos = createReposPort(set.value, repoTargetReader(settings, (_g, by) => by === OWNER_ID));
   const moduleAudit = fakeAudit();
   const installed = reposModule.install({ ports: { settings, audit: moduleAudit, repos }, rawConfig: {}, bus: createEventBus(() => undefined), logger: fakeRecordingLogger() });
   ok(installed.ok);

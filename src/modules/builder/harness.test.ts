@@ -29,7 +29,7 @@ import { openSqlite } from '#adapters/sqlite/db';
 import { newApprovalId, newCardNonce, newFenceNonce, newRequestId, type RequestId } from '#core/ids';
 import type { BuildsPort, IssuesPort, PrRef, RunStatus } from '#core/ports';
 import type { CancelsRuns, ReopensIssues } from '#modules/builder/module';
-import type { BuilderGuildAccess, RepoSet } from '#core/ports/repos';
+import type { BuilderGuildAccess, GuildMapping, RepoSet } from '#core/ports/repos';
 import type { SurfaceRef, View, ViewNode } from '#core/view';
 import { parseHttpsUrl, renderSafeMarkdown, toEnum, userTextForTest } from '#core/text';
 import { toChannelId, toGuildId, toUserId, type ChannelId, type GuildId, type UserId } from '#core/ids';
@@ -46,6 +46,8 @@ export const HOUR = 3_600_000;
 export const GUILD = '222222222222222222';
 export const REQUESTER = '111111111111111111';
 export const CHANNEL = '333333333333333333';
+/** Who approves a seeded request: anybody but the requester. `setApprover` decides whether they still may. */
+export const APPROVER = '555555555555555555';
 export const ISSUE_URL = 'https://github.com/o/r/issues/42';
 export const RUN_URL = 'https://github.com/o/r/actions/runs/9';
 export const PR_URL = 'https://github.com/o/r/pull/7';
@@ -120,6 +122,8 @@ export interface Harness {
    * that only ever allows would make the refusal branch unreachable in every test.
    */
   setApprover(allowed: boolean): void;
+  /** Make a row look approved before migration 0009, which recorded who did it. */
+  forgetApprover(id: RequestId): void;
   /**
    * THE OTHER REPOSITORIES of a multi-repository set (RFC-001 PR 2.1), by key: what each one's
    * fakes saw. `issues`/`builds` above are the DEFAULT repository's. Empty for the usual
@@ -151,9 +155,11 @@ export function harness(
    * The guild mapping (RFC-001 PR 2.2): the repository KEY a guild is linked to with `/repo use`,
    * or null. Read on every call, so a test can re-link a guild mid-build. Omitted: nothing mapped.
    */
-  mapping: ((guildId: GuildId) => string | null) | null = null,
+  mapping: GuildMapping | null = null,
   /** Which servers may build. Read on every call. Omitted: every server, as `fakeRepos` has it. */
   builderAccess?: (guildId: GuildId) => BuilderGuildAccess,
+  /** The REAL access adapter, for a test about WHICH grants count. Omitted: `setApprover` decides. */
+  realAccess?: AccessPort,
 ): Harness {
   const opened = openSqlite(':memory:');
   assert.ok(opened.ok, 'the in-memory database must open');
@@ -185,7 +191,7 @@ export function harness(
   const builds: BuildsPort & CancelsRuns = { ...base, ...overrides };
 
   let approver = true;
-  const access: AccessPort = {
+  const access: AccessPort = realAccess ?? {
     ...fakeAccess(),
     check: () => (approver ? { allowed: true, layer: 'L1-allowlist' } : { allowed: false, layer: 'L3-deny', grantableBy: 'an admin' }),
   };
@@ -250,6 +256,9 @@ export function harness(
     },
     setApprover: (allowed) => {
       approver = allowed;
+    },
+    forgetApprover: (id) => {
+      db.connection.prepare('UPDATE m_builder_requests SET approver_id = NULL WHERE id = ?').run(id);
     },
     close: () => db.close(),
   };
@@ -370,7 +379,7 @@ export function approveSeeded(repo: BuildRepo, id: RequestId, at = NOW, repoKey 
     repoKey,
     at,
     maxConcurrentPerRepo: SEED_SLOTS,
-    approvalId: newApprovalId(),
+    approvalId: newApprovalId(), approverId: APPROVER,
   });
   assert.equal(claimed, 'claimed', 'fixture: the seeded request must be approved');
 }

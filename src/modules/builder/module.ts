@@ -139,6 +139,7 @@ import { KIND_OPTIONS, REQUEST_KINDS, kindIssueLabel } from '#modules/builder/ki
 import { canPay, ownCredentialsRequiredError, resolveBuildPayer, sponsorCredentialsGoneError } from '#modules/builder/payer';
 import {
   repositoryLabel,
+  approverStillHolds,
   builderGuildRefusal,
   githubForGuild,
   githubForRow,
@@ -203,7 +204,8 @@ const BuildPayload = z.object({
   requestId: z.string(),
   issueNumber: z.number().int().positive(),
   // Who clicked Approve, so the job can keep "Approved by" when it re-draws the card with the
-  // run link. Optional: a job enqueued by the previous deploy, or by `/request retry`, has none.
+  // run link. The row's `approver_id` is the record; this also covers a row approved before that
+  // column existed. Optional: a job enqueued by `/request retry` or `reconcile()` has none.
   approverId: z.string().regex(/^\d{17,20}$/u).optional(),
 });
 
@@ -231,6 +233,16 @@ function readPayload(payload: JsonObject): Result<{ id: RequestId; issueNumber: 
  */
 function noApprovalIdError(): AppError {
   return errors.conflict('no_approval_id', 'This request has no recorded approval, so it was not built.', 'Run /request retry.');
+}
+
+/** The approver lost the right between the approval and the spend, and the row could not be re-armed. */
+function approvalVoidError(): AppError {
+  return errors.conflict(
+    'approval_void',
+    'Whoever approved this request may no longer approve builds in this server, so it was not built.',
+    'Run /request retry to put it in front of an approver again.',
+    'approval_void',
+  );
 }
 
 /**
@@ -867,6 +879,7 @@ export default defineModule({
           approvalTtlMs: cfg.approvalTtlMs,
           buildDeadlineMs: cfg.buildDeadlineMs,
           requireOwnCredentials: cfg.requireOwnCredentials,
+          allowSelfApproval: cfg.allowSelfApproval,
           maxRevisions: cfg.maxRevisions,
           issueFieldMaxLength: cfg.issueFieldMaxLength,
           requestExcerptLength: cfg.requestExcerptLength,
@@ -1253,6 +1266,7 @@ export default defineModule({
               at: click.at,
               maxConcurrentPerRepo: cfg.maxConcurrentPerRepo,
               approvalId,
+              approverId: click.actor.userId,
             });
             if (claimed === 'repo-full') {
               return {
@@ -1505,7 +1519,7 @@ export default defineModule({
                 issueUrl: storedUrl(row.issueUrl),
                 runUrl,
                 title: row.title,
-                approverId: p.value.approverId,
+                approverId: row.approverId ?? p.value.approverId,
                 ...(progress === undefined ? {} : { progress }),
                 ...(prUrl === undefined ? {} : { prUrl }),
                 ...(row.revisionCount > 0 ? { revision: row.revisionCount } : {}),
@@ -1618,6 +1632,48 @@ export default defineModule({
               if (!approvalId.ok) {
                 repo.finish(p.value.id, 'failed', jctx.ports.clock.now());
                 return { kind: 'failed', error: approvalId.error };
+              }
+              // THE APPROVER MUST STILL BE ONE. Otherwise the request goes back to waiting for an
+              // approval, on a new card, and this job ends.
+              const approverId = row.approverId ?? p.value.approverId;
+              if (!approverStillHolds(ctx.ports.access, ctx.perms.approve, row.guildId, approverId)) {
+                const at = jctx.ports.clock.now();
+                const nonce = newCardNonce();
+                // Finish, then the same guarded re-arm `/request retry` uses. No `await` between the
+                // two, so nobody sees the `failed` in the middle; it is what remains if the server's
+                // slots are somehow full, and then `/request retry` is the way back.
+                repo.finish(p.value.id, 'failed', at);
+                const ended = repo.get(p.value.id);
+                const rearmed =
+                  ended !== undefined &&
+                  repo.reopenForApproval({
+                    id: ended.id,
+                    expectVersion: ended.version,
+                    guildId: ended.guildId,
+                    at,
+                    maxConcurrent: cfg.maxConcurrentPerGuild,
+                    nonce,
+                    // A sponsored build needs its sponsor's click again, as on every re-arm.
+                    needsSponsor: row.needsSponsor !== 0,
+                  }) === 'claimed';
+                jctx.logger.warn('not dispatched: the approver may no longer approve builds in this server', {
+                  requestId: p.value.id,
+                  guildId: row.guildId,
+                  approverId,
+                });
+                jctx.ports.audit.record({
+                  action: 'builder.approval_void',
+                  actorId: SYSTEM_ACTOR,
+                  guildId: row.guildId,
+                  detail: { requestId: p.value.id, issueNumber: p.value.issueNumber, approverId, approvalId: row.approvalId, rearmed },
+                });
+                const waiting = rearmed ? repo.get(p.value.id) : undefined;
+                const card = waiting === undefined ? null : approvalCardForRow(waiting, nonce, 'approval-void');
+                if (card === null) return { kind: 'failed', error: approvalVoidError() };
+                // Posted with a ping, not edited in: the requester is the one who will chase an approver.
+                const moved = await deliverOutcome(jctx.ports.discord, surface.value, { ...card, ...pingRequester(row.requesterId) });
+                if (moved.messageId !== surface.value.messageId) repo.recordSurface(p.value.id, moved, at);
+                return { kind: 'done' };
               }
               // ARE THE GATES STILL THE ENGINE'S? (RFC-001 5.4.) The workflow, the approval
               // verifier and the agent's deny list are read at the commit this dispatch would run
@@ -2706,6 +2762,7 @@ function previewRow(state: BuildRow['state'], issueNumber: number): BuildRow {
     model: null,
     succeededAt: null,
     approvalId: null,
+    approverId: null,
     approvalIssuedAt: null,
     firstDispatchAt: null,
     surfaceJson: null,

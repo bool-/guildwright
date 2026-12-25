@@ -300,7 +300,7 @@ test('RE-ARMING A REQUEST CLAIMS ITS SLOT IN THE SAME STATEMENT, and says which 
     // The guild's single slot, held by something else.
     seedAwaiting(h.repo, 43);
     assert.equal(
-      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version, guildId: GUILD, at: NOW, maxConcurrent: 1, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId() }),
+      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version, guildId: GUILD, at: NOW, maxConcurrent: 1, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId(), approverId: '555555555555555555' }),
       'full',
       'the cap is enforced by the statement that re-arms the row, not by a read before it',
     );
@@ -308,11 +308,11 @@ test('RE-ARMING A REQUEST CLAIMS ITS SLOT IN THE SAME STATEMENT, and says which 
 
     // With room, a STALE version is a different answer entirely.
     assert.equal(
-      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version + 99, guildId: GUILD, at: NOW, maxConcurrent: 9, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId() }),
+      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version + 99, guildId: GUILD, at: NOW, maxConcurrent: 9, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId(), approverId: '555555555555555555' }),
       'lost',
     );
     assert.equal(
-      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version, guildId: GUILD, at: NOW, maxConcurrent: 9, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId() }),
+      h.repo.reopenForDispatch({ id: row.id, expectVersion: row.version, guildId: GUILD, at: NOW, maxConcurrent: 9, repoKey: 'default', maxConcurrentPerRepo: 9, approvalId: newApprovalId(), approverId: '555555555555555555' }),
       'claimed',
     );
     assert.equal(h.repo.get(failed)?.state, 'dispatching');
@@ -678,7 +678,7 @@ test('/request retry faces the repository cap too, and says it is the repository
     assert.ok(h.repo.finish(failed, 'failed', NOW));
     seedRunning(h.repo, 43, 78, NOW, 'main'); // the only dispatch slot in main
 
-    const refused = await commandOf(h, 'request retry').handle(invocation({ args: { id: failed } }));
+    const refused = await commandOf(h, 'request retry').handle(invocation({ args: { id: failed }, actorId: APPROVER }));
     assert.equal(refused.kind, 'fail');
     if (refused.kind !== 'fail') return;
     assert.equal(refused.error.code, 'conflict.repo_concurrency', 'the server has room; the repository does not');
@@ -698,7 +698,7 @@ test('the repository claim answers with the reason: claimed, repo-full, lost - a
     const row = h.repo.get(next);
     assert.ok(row !== undefined);
     if (row === undefined) throw new Error('unreachable');
-    const claim = { id: next, expectVersion: row.version, repoKey: 'default', at: NOW, approvalId: newApprovalId() };
+    const claim = { id: next, expectVersion: row.version, repoKey: 'default', at: NOW, approvalId: newApprovalId(), approverId: '555555555555555555' };
 
     assert.equal(h.repo.approveForDispatch({ ...claim, maxConcurrentPerRepo: 1 }), 'repo-full', 'the cap is in the statement');
     assert.equal(h.repo.get(next)?.state, 'awaiting_approval', 'nothing moved');
@@ -715,7 +715,7 @@ test('the repository claim answers with the reason: claimed, repo-full, lost - a
     const failed = h.repo.get(next);
     assert.ok(failed !== undefined);
     if (failed === undefined) throw new Error('unreachable');
-    const reopen = { id: next, expectVersion: failed.version, guildId: GUILD, at: NOW, repoKey: 'default', approvalId: newApprovalId() };
+    const reopen = { id: next, expectVersion: failed.version, guildId: GUILD, at: NOW, repoKey: 'default', approvalId: newApprovalId(), approverId: '555555555555555555' };
     assert.equal(h.repo.reopenForDispatch({ ...reopen, maxConcurrent: 1, maxConcurrentPerRepo: 9 }), 'full');
     assert.equal(h.repo.reopenForDispatch({ ...reopen, maxConcurrent: 9, maxConcurrentPerRepo: 1 }), 'repo-full');
     assert.equal(h.repo.get(next)?.state, 'failed');
@@ -777,7 +777,7 @@ function competingApprover(competitor: BuildRepo) {
       repoKey: 'main',
       at: NOW,
       maxConcurrentPerRepo: 1,
-      approvalId: newApprovalId(),
+      approvalId: newApprovalId(), approverId: '555555555555555555',
     });
   };
   return { state, letAnotherApproverIn };
@@ -810,7 +810,7 @@ test('THE APPROVE CLAIM HAS NO OBSERVABLE MOMENT BETWEEN COUNTING A REPOSITORY A
       repoKey: 'main',
       at: NOW,
       maxConcurrentPerRepo: 1,
-      approvalId: newApprovalId(),
+      approvalId: newApprovalId(), approverId: '555555555555555555',
     });
 
     assert.equal(
@@ -853,7 +853,7 @@ test('THE RETRY CLAIM counts the repository inside the same statement too', () =
       maxConcurrent: SEED_SLOTS,
       repoKey: 'main',
       maxConcurrentPerRepo: 1,
-      approvalId: newApprovalId(),
+      approvalId: newApprovalId(), approverId: '555555555555555555',
     });
 
     assert.equal(building(competitor, 'main'), 1, 'one dispatch slot, one dispatched build');

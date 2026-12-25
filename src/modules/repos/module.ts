@@ -56,6 +56,7 @@ export default defineModule({
         }),
         unlinked: present.overview({ target: { kind: 'none' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: 'a', isDefault: false }, { key: 'b', isDefault: false }] }),
         stale: present.overview({ target: { kind: 'stale', key: 'gone' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: MAIN.key, isDefault: true }] }),
+        ignored: present.overview({ target: { kind: 'ignored', key: EVENTS.key, linkedBy: '100000000000000002' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: MAIN.key, isDefault: true }] }),
         used: present.used({ repo: EVENTS, from: null, changed: true, buildsOffIn: null }),
         unchanged: present.used({ repo: EVENTS, from: EVENTS.key, changed: false, buildsOffIn: null }),
         cleared: present.cleared({ from: EVENTS.key, changed: true, fallback: MAIN, buildsOffIn: null }),

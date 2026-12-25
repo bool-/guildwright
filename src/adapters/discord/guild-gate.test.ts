@@ -8,11 +8,12 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { Events, type Client } from 'discord.js';
 import { fakeRecordingLogger, type FakeRecordingLogger } from '#testing/fakes';
-import { attachGuildGate, NO_ALLOWED_GUILDS_WARNING, NO_LISTED_GUILD_ERROR, servesGuild } from '#adapters/discord/guild-gate';
+import { attachGuildGate, NO_ALLOWED_GUILDS_WARNING, UNKNOWN_LISTED_GUILD_ERROR, servesGuild } from '#adapters/discord/guild-gate';
 
 const HOME = '100000000000000001';
 const FRIEND = '100000000000000002';
 const STRANGER = '100000000000000003';
+const TYPO = '100000000000000009';
 
 interface Rig {
   readonly emitter: EventEmitter;
@@ -71,19 +72,34 @@ test('at startup the bot leaves every server that is not on the list, and only t
   deepStrictEqual(r.left, [STRANGER]);
 });
 
-test('added to an unlisted server while running, it leaves; added to a listed one, it stays', async () => {
-  const r = rig([HOME, FRIEND], [HOME]);
+test('added to an unlisted server while running, it leaves', async () => {
+  const r = rig([HOME], [HOME]);
   await r.ready();
   await r.join(STRANGER);
-  await r.join(FRIEND);
   deepStrictEqual(r.left, [STRANGER]);
 });
 
-test('A MISTYPED LIST LEAVES NOTHING: when no current server is on it, the bot stays and says why', async () => {
-  const r = rig(['100000000000000009'], [HOME, FRIEND]);
+test('ONE MISTYPED ID LEAVES NOTHING, even when the rest of the list is right, and the log names it', async () => {
+  // DISCORD_ALLOWED_GUILD_IDS holds a typo for HOME, and DISCORD_DEV_GUILD_ID puts FRIEND on the list.
+  const r = rig([TYPO, FRIEND], [HOME, FRIEND]);
   await r.ready();
-  deepStrictEqual(r.left, []);
-  strictEqual(said(r, NO_LISTED_GUILD_ERROR), 1);
+  deepStrictEqual(r.left, [], 'HOME is the operator\'s own server');
+  const line = r.logger.lines.find((l) => l.msg === UNKNOWN_LISTED_GUILD_ERROR);
+  strictEqual(line?.level, 'error');
+  deepStrictEqual(line?.fields, { notIn: TYPO, notLeaving: HOME });
+
+  const nothingRight = rig([TYPO], [HOME, FRIEND]);
+  await nothingRight.ready();
+  deepStrictEqual(nothingRight.left, []);
+});
+
+test('with an id it is not in, the bot still leaves an unlisted server that adds it, and stays in the listed one once added', async () => {
+  const r = rig([HOME, FRIEND], [HOME]);
+  await r.ready();
+  strictEqual(said(r, UNKNOWN_LISTED_GUILD_ERROR), 1);
+  await r.join(STRANGER);
+  await r.join(FRIEND);
+  deepStrictEqual(r.left, [STRANGER]);
 });
 
 test('a leave that fails is logged without its cause\'s message, which can carry the bot token', async () => {

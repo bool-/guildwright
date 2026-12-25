@@ -419,11 +419,12 @@ test('a FAILED build is re-dispatched against the same issue, with nothing retyp
     const id = seedRunning(h.repo, 42, 77);
     toState(h, id, 'failed');
 
-    const out = await commandOf(h, 'request retry').handle(invocation({ args: { id } }));
+    const out = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }));
     assert.equal(out.kind, 'view');
 
     const row = h.repo.get(id);
-    assert.equal(row?.state, 'dispatching', 'approved once already, so this really does re-run');
+    assert.equal(row?.state, 'dispatching', 'an approver asked, so this really does re-run');
+    assert.equal(row?.approverId, APPROVER, 'and it is their approval now');
     assert.equal(row?.retryCount, 1);
     assert.equal(row?.runId, null, 'the old run identity is cleared, or a second run cannot be recorded');
     assert.equal(h.issues.created.length, 0, 'and NO second issue was filed — that was the old workaround');
@@ -572,7 +573,7 @@ test('a FAILED build is retried WITHOUT reopening anything — its issue was nev
     const id = seedRunning(h.repo, 42, 77);
     toState(h, id, 'failed');
 
-    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id } }))).kind, 'view');
+    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }))).kind, 'view');
     assert.deepEqual(reopened, [], 'a failed build left its issue open');
   } finally {
     h.close();

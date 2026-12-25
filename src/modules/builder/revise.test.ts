@@ -137,7 +137,7 @@ function fileAndBuild(
   });
   assert.ok(h.repo.recordIssue(id, issueNumber, ISSUE_URL, SURFACE, NOW));
   assert.equal(
-    h.repo.approveForDispatch({ id, expectVersion: h.repo.get(id)?.version ?? 0, repoKey: 'default', at: NOW, maxConcurrentPerRepo: SEED_SLOTS, approvalId: newApprovalId() }),
+    h.repo.approveForDispatch({ id, expectVersion: h.repo.get(id)?.version ?? 0, repoKey: 'default', at: NOW, maxConcurrentPerRepo: SEED_SLOTS, approvalId: newApprovalId(), approverId: '555555555555555555' }),
     'claimed',
   );
   assert.ok(h.repo.recordRun(id, 1, RUN_URL, NOW));
@@ -425,7 +425,7 @@ test('a revision that pushed NOTHING is a failure, retryable, and revisable agai
     assert.equal(h.repo.get(id)?.state, 'failed');
 
     // Way back 1: run the same revision again. It re-dispatches, keeps the PR link, and stays a revision.
-    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id } }))).kind, 'view');
+    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }))).kind, 'view');
     const retried = h.repo.get(id);
     assert.equal(retried?.state, 'dispatching');
     assert.equal(retried?.prUrl, PR_URL, 'the open PR is still linked');

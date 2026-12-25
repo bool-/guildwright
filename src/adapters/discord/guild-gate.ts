@@ -13,6 +13,12 @@
  *    scope), where there is nothing to leave, and one can arrive while a leave is still in flight.
  *  - `attachGuildGate` leaves: every unlisted server at startup, and a new one as it joins.
  *
+ * AT STARTUP IT LEAVES ONLY WITH A LIST THAT CHECKS OUT: the bot must be in every server the list
+ * names. An id it is not in may be a typo for one of the servers it is about to leave, and leaving
+ * cannot be undone from here - somebody who manages the server has to invite the bot again. Staying
+ * costs nothing, because the router ignores an unlisted server either way. A server that ADDS the bot
+ * is left regardless: it was not there before, so it is not the operator's own by mistake.
+ *
  * WITH NO LIST every server is served, as before the setting existed, and being in more than one
  * is logged as a warning.
  */
@@ -28,11 +34,14 @@ export function servesGuild(allowed: readonly string[] | null, guildId: string |
 export const NO_ALLOWED_GUILDS_WARNING =
   'THIS BOT IS IN MORE THAN ONE SERVER AND DISCORD_ALLOWED_GUILD_IDS IS NOT SET, so it answers in every server that adds it. Set DISCORD_ALLOWED_GUILD_IDS to the ids of the servers you mean to serve and restart; the bot leaves the others.';
 
-export const NO_LISTED_GUILD_ERROR =
-  'DISCORD_ALLOWED_GUILD_IDS names none of the servers this bot is in, which is more likely a wrong id than a decision to leave them all. It is staying in them and answering in none. Correct the list and restart.';
+export const UNKNOWN_LISTED_GUILD_ERROR =
+  'this bot is not in every server it is told to serve, so one of those ids may be mistyped. It is leaving no server until that is settled, and it ignores the ones that are not listed. Correct the ids in DISCORD_ALLOWED_GUILD_IDS, BUILDER_GUILD_IDS and DISCORD_DEV_GUILD_ID, or remove those the bot is no longer in, and restart.';
 
 export interface GuildGateIO {
-  /** `cfg.discord.allowedGuildIds`. */
+  /**
+   * `cfg.discord.allowedGuildIds`: the MERGED list, with `BUILDER_GUILD_IDS` and
+   * `DISCORD_DEV_GUILD_ID` in it. A typo in any of the three loses the same server.
+   */
   readonly allowed: readonly string[] | null;
   readonly logger: LoggerPort;
 }
@@ -61,13 +70,11 @@ export function attachGuildGate(client: Client, io: GuildGateIO): { detach(): vo
 
   const onReady = (): void => {
     warnIfOpen();
-    const guilds = [...client.guilds.cache.values()];
-    const unlisted = guilds.filter((g) => !servesGuild(io.allowed, g.id));
-    if (unlisted.length === 0) return;
-    if (unlisted.length === guilds.length) {
-      // Leaving cannot be undone from here: somebody who manages each server has to invite the
-      // bot again. One mistyped id must not cost the operator their own server.
-      log.error(NO_LISTED_GUILD_ERROR, { guildIds: guilds.map((g) => g.id).join(',') });
+    if (io.allowed === null) return;
+    const unlisted = [...client.guilds.cache.values()].filter((g) => !servesGuild(io.allowed, g.id));
+    const unknown = io.allowed.filter((id) => !client.guilds.cache.has(id));
+    if (unknown.length > 0) {
+      log.error(UNKNOWN_LISTED_GUILD_ERROR, { notIn: unknown.join(','), notLeaving: unlisted.map((g) => g.id).join(',') });
       return;
     }
     for (const g of unlisted) void leave(g);

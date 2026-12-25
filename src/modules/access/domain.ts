@@ -131,7 +131,7 @@ export class AccessAdminService {
         fallback: p.fallback,
         subjects: ungrouped.get(p.permKey)?.counted ?? [],
         ignored: ungrouped.get(p.permKey)?.ignored ?? [],
-        operatorOnly: p.grantableBy === 'operator',
+        operatorOnly: (p.grantableBy ?? 'server-manager') !== 'server-manager',
         orphan: false,
       });
       ungrouped.delete(p.permKey);

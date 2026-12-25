@@ -141,7 +141,7 @@ test('a retry keeps the model', async () => {
       at: NOW,
       maxConcurrent: 5,
       maxConcurrentPerRepo: 5,
-      approvalId: newApprovalId(),
+      approvalId: newApprovalId(), approverId: '555555555555555555',
     });
     assert.equal(claimed, 'claimed');
     await h.build.run(payloadFor(id, row?.issueNumber ?? 1), runtime());

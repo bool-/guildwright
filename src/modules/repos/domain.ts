@@ -82,6 +82,7 @@ export interface RepoOverview {
   readonly target:
     | { readonly kind: 'mapped' | 'default'; readonly repo: RepoLabel }
     | { readonly kind: 'stale'; readonly key: string }
+    | { readonly kind: 'ignored'; readonly key: string; readonly linkedBy: string | null }
     | { readonly kind: 'none' };
   /** Each reporting module's view of THAT repository: in flight there, its health and caps. */
   readonly activity: readonly ActivityLine[];
@@ -100,6 +101,8 @@ function labelTarget(t: GuildRepoTarget): RepoOverview['target'] {
       return { kind: t.kind, repo: labelOf(t.repo) };
     case 'stale':
       return { kind: 'stale', key: t.key };
+    case 'ignored':
+      return { kind: 'ignored', key: t.key, linkedBy: t.linkedBy };
     case 'none':
       return { kind: 'none' };
     default: {
@@ -150,7 +153,8 @@ export class RepoRoutingService {
    *
    * THE LINK REMEMBERS WHO MADE IT, because the application owner's own link is also what turns
    * builds on here (`builderGuildAccess`). So the owner repeating somebody else's link is a change
-   * - it adopts the link - while anybody else repeating one changes nothing.
+   * - it adopts the link - while anybody else repeating one that counts changes nothing. Repeating
+   * a link that does NOT count replaces it, whoever repeats it: the caller holds `repos.manage`.
    */
   use(input: { readonly guildId: GuildId; readonly key: UserText; readonly actorId: UserId; readonly isOperator: boolean }): Result<UseOutcome, AppError> {
     const chosen = toEnum(input.key, this.keys());
@@ -158,7 +162,9 @@ export class RepoRoutingService {
     if (repo === null) return Err(errors.validation('key', UNKNOWN_REPO_DETAIL, UNKNOWN_REPO_NEXT_STEP));
 
     const from = readRepoTarget(this.settings, input.guildId);
-    const adopts = input.isOperator && readRepoLinkAuthor(this.settings, input.guildId) !== input.actorId;
+    const adopts =
+      this.repos.target(input.guildId).kind === 'ignored' ||
+      (input.isOperator && readRepoLinkAuthor(this.settings, input.guildId) !== input.actorId);
     if (from === repo.key && !adopts) {
       return Ok({ repo: labelOf(repo), from, changed: false, buildsOffIn: this.buildsOffIn(input.guildId) });
     }

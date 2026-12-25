@@ -126,6 +126,13 @@ export interface BuildRow {
    * migration 0004, and on one nobody has approved yet.
    */
   readonly approvalId: string | null;
+  /**
+   * WHO GAVE THAT APPROVAL (migration 0009): the Approve clicker, or the approver who ran
+   * `/request retry`. Written and cleared together with `approvalId`. The dispatch pass re-checks
+   * that this person may still approve, because a grant can stop counting between the click and the
+   * spend. Null on a row approved before the column existed.
+   */
+  readonly approverId: string | null;
   /** When the token for the CURRENT attempt was signed, epoch ms. Re-stamped every attempt. */
   readonly approvalIssuedAt: number | null;
   /** When the FIRST attempt for this approval was made, epoch ms. Written once per approval. */
@@ -156,6 +163,7 @@ export type NewBuildRow = Omit<
   | 'cardKind'
   | 'cardSuccess'
   | 'approvalId'
+  | 'approverId'
   | 'approvalIssuedAt'
   | 'firstDispatchAt'
 >;
@@ -242,6 +250,8 @@ export interface DispatchClaim extends RepoSlot {
   readonly at: number;
   /** Minted by the click and written in the same statement as the state change. */
   readonly approvalId: string;
+  /** Who clicked. In the same statement for the same reason. */
+  readonly approverId: string;
 }
 
 export interface BuildRepo {
@@ -392,7 +402,7 @@ export interface BuildRepo {
    * BOTH CAPS, ONE STATEMENT (RFC-001 PR 2.4): it goes straight to `dispatching`, so it takes a
    * repository dispatch slot as well as a guild slot - see `approveForDispatch`.
    */
-  reopenForDispatch(claim: SlotReopen & RepoSlot & { readonly approvalId: string }): SlotClaim;
+  reopenForDispatch(claim: SlotReopen & RepoSlot & { readonly approvalId: string; readonly approverId: string }): SlotClaim;
   /**
    * RE-ARM AN EXPIRED REQUEST FOR A SECOND LOOK BY AN APPROVER.
    *
@@ -519,7 +529,7 @@ const selectRow = (t: SqlIdent): SqlQuery => sql`
          card_excerpt AS cardExcerpt, card_excerpt_truncated AS cardExcerptTruncated,
          card_kind AS cardKind, card_success AS cardSuccess, model,
          succeeded_at AS succeededAt,
-         approval_id AS approvalId, approval_issued_at AS approvalIssuedAt,
+         approval_id AS approvalId, approver_id AS approverId, approval_issued_at AS approvalIssuedAt,
          first_dispatch_at AS firstDispatchAt,
          surface_json AS surfaceJson,
          created_at AS createdAt, updated_at AS updatedAt
@@ -638,7 +648,7 @@ export const buildRepo = (db: Db): BuildRepo => {
           // ONE STATEMENT - see the interface comment. The issued-at columns are cleared because
           // they belong to the dispatch attempts of THIS approval, none of which has happened yet.
           sql`UPDATE ${t} SET state = 'dispatching', version = version + 1, updated_at = ${claim.at},
-                              approval_id = ${claim.approvalId},
+                              approval_id = ${claim.approvalId}, approver_id = ${claim.approverId},
                               approval_issued_at = NULL, first_dispatch_at = NULL
               WHERE id = ${claim.id} AND version = ${claim.expectVersion}
                 AND state = 'awaiting_approval' AND repo_key = ${claim.repoKey}
@@ -709,8 +719,8 @@ export const buildRepo = (db: Db): BuildRepo => {
           sql`UPDATE ${t} SET state = 'dispatching', run_id = NULL, run_url = NULL, sponsor_id = NULL,
                               pr_url = CASE WHEN revision_count > 0 THEN pr_url ELSE NULL END,
                               succeeded_at = NULL, dispatch_attempts = 0,
-                              approval_id = ${claim.approvalId}, approval_issued_at = NULL,
-                              first_dispatch_at = NULL,
+                              approval_id = ${claim.approvalId}, approver_id = ${claim.approverId},
+                              approval_issued_at = NULL, first_dispatch_at = NULL,
                               retry_count = retry_count + 1, version = version + 1, updated_at = ${claim.at}
               WHERE id = ${claim.id} AND version = ${claim.expectVersion} AND state = 'failed'
                 AND repo_key = ${claim.repoKey}
@@ -731,12 +741,13 @@ export const buildRepo = (db: Db): BuildRepo => {
       settle(
         sqlJoin([
           // No approval id: nobody has approved this yet. The Approve click mints one.
-          // FROM `expired` (never approved) OR `failed` (a retry nobody can pay for yet, which
-          // must find a new sponsor and so a new approval). The sponsor is cleared either way.
+          // FROM `expired` (never approved) OR `failed`: a retry by somebody who may not approve
+          // it, one nobody can pay for yet, or an approval the dispatch pass found void. The
+          // sponsor is cleared either way.
           sql`UPDATE ${t} SET state = 'awaiting_approval', nonce = ${claim.nonce},
                               run_id = NULL, run_url = NULL, succeeded_at = NULL,
                               pr_url = CASE WHEN revision_count > 0 THEN pr_url ELSE NULL END,
-                              approval_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
+                              approval_id = NULL, approver_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
                               sponsor_id = NULL, needs_sponsor = ${claim.needsSponsor ? 1 : 0},
                               dispatch_attempts = 0, retry_count = retry_count + 1,
                               version = version + 1, updated_at = ${claim.at}
@@ -754,7 +765,7 @@ export const buildRepo = (db: Db): BuildRepo => {
         sqlJoin([
           sql`UPDATE ${t} SET state = 'awaiting_approval', nonce = ${claim.nonce},
                               run_id = NULL, run_url = NULL, succeeded_at = NULL,
-                              approval_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
+                              approval_id = NULL, approver_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
                               sponsor_id = NULL, needs_sponsor = ${claim.needsSponsor ? 1 : 0},
                               dispatch_attempts = 0, revision_count = revision_count + 1,
                               version = version + 1, updated_at = ${claim.at}

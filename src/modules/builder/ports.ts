@@ -36,11 +36,12 @@ import { errors } from '#core/errors';
 import { isJsonObject } from '#core/json';
 import type { Result } from '#core/result';
 import { Err, Ok } from '#core/result';
-import type { BuildsPort, IssuesPort, RepoRef, RepoScoped, ReposPort } from '#core/ports';
+import type { AccessPort, BuildsPort, IssuesPort, RepoRef, RepoScoped, ReposPort } from '#core/ports';
 import { DEFAULT_REPO_KEY, repoFullName } from '#core/ports';
 import { builderGuildNotAllowedError } from '#core/ports/repos';
-import { toGuildId } from '#core/ids';
+import { toGuildId, toUserId } from '#core/ids';
 import type { GuildId } from '#core/ids';
+import type { PermissionRef } from '#core/policy';
 import type { BuildState } from '#modules/builder/rows';
 
 // ---------------------------------------------------------------------------------------
@@ -93,6 +94,15 @@ export function staleRepositoryLinkError(key: string): AppError {
   );
 }
 
+/** The refusal for a guild whose link was made by somebody who may not choose its repository. */
+export function ignoredRepositoryLinkError(key: string): AppError {
+  return errors.config(
+    'repos.ignored_link',
+    `This server's link to the repository ${key} was not made by somebody who may choose it, so nothing can be built from it.`,
+    'Ask the bot operator to run /repo use in this server.',
+  );
+}
+
 /**
  * The refusal for a REQUEST whose persisted repository is no longer configured (RFC-001 7.3:
  * "retry ... refuses if the row's repo is no longer configured"). Every later step of such a
@@ -122,6 +132,22 @@ export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'bu
   return id.ok && ports.repos.builderAccess(id.value).allowed ? null : builderGuildNotAllowedError(guildId);
 }
 
+/**
+ * MAY THE PERSON WHO APPROVED THIS ROW STILL APPROVE IT? Asked of the access port just before a
+ * build is paid for, because the click is not the last word: the operator can revoke the grant
+ * while the build waits for the daily cap, and an upgrade can stop counting grants a server manager
+ * made. `false` when no approver is recorded - an approval nobody can be named for is not one.
+ *
+ * NO ROLES AND NO SERVER PERMISSIONS are passed, because a job has no interaction to read them
+ * from. Neither can grant `builder.approve`: it is `grantableBy: 'operator'`, which means users only,
+ * and its fallback is `nobody`.
+ */
+export function approverStillHolds(access: AccessPort, approve: PermissionRef, guildId: string, approverId: string | null): boolean {
+  const guild = toGuildId(guildId);
+  const user = toUserId(approverId ?? '');
+  return guild.ok && user.ok && access.check(guild.value, approve, { userId: user.value, roleIds: [], memberPermissions: 0n, isAppOwner: false }).allowed;
+}
+
 /** `.at()` on both ports, for one ref. */
 function scopeTo<I, B>(ports: GithubScopes<I, B>, repo: RepoRef): Result<RepoGithub<I, B>, AppError> {
   const issues = ports.issues.at(repo);
@@ -144,6 +170,8 @@ export function githubForGuild<I, B>(ports: GithubScopes<I, B>, guildId: GuildId
       return scopeTo(ports, target.repo);
     case 'stale':
       return Err(staleRepositoryLinkError(target.key));
+    case 'ignored':
+      return Err(ignoredRepositoryLinkError(target.key));
     case 'none':
       return Err(noBuildRepositoryError());
     default: {

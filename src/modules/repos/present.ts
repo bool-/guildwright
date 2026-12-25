@@ -13,7 +13,7 @@
  */
 
 import type { AutocompleteChoice, AutocompleteRequest, CommandSpec } from '#core/module';
-import { joinSafe, md, mdInlineCode, sanitizeStored, type SafeMarkdown } from '#core/text';
+import { joinSafe, md, mdInlineCode, mdMention, sanitizeStored, type SafeMarkdown } from '#core/text';
 import { limit } from '#core/ratelimit';
 import { builderGuildNextStep } from '#core/ports/repos';
 import type { PermissionRef } from '#core/policy';
@@ -38,6 +38,8 @@ function targetLine(t: RepoOverview['target']): SafeMarkdown {
       return md`This server is not linked to a repository, so it builds in the default one, ${named(t.repo)}.`;
     case 'stale':
       return md`This server is linked to ${mdInlineCode(t.key)}, which this bot is no longer configured for, so nothing can be built from it. The bot operator runs ${mdInlineCode('/repo use')} here to link it again.`;
+    case 'ignored':
+      return md`This server's link to ${mdInlineCode(t.key)} is **ignored**, so nothing can be built from it: ${t.linkedBy === null ? md`there is no record of who made it` : md`${mdMention('user', t.linkedBy)} made it, and may not choose this server's repository`}. The bot operator runs ${mdInlineCode('/repo use')} here to link it again.`;
     case 'none':
       return md`This server is not linked to a repository yet, so nothing can be built from it. The bot operator runs ${mdInlineCode('/repo use')} here to link it.`;
     default: {

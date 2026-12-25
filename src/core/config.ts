@@ -77,8 +77,9 @@ export const EnvSchema = z.object({
   /** Guild-scoped command registration in dev; global in prod. */
   DISCORD_DEV_GUILD_ID: snowflake.optional(),
   /**
-   * Comma-separated ids of the ONLY servers this bot serves. In any other it answers nothing, and
-   * it leaves (`src/adapters/discord/guild-gate.ts`). `BUILDER_GUILD_IDS` and
+   * Comma-separated ids of the ONLY servers this bot serves. In any other it answers no command, and
+   * it leaves, unless one of the listed ids is a server it is not in, which may be a typo
+   * (`src/adapters/discord/guild-gate.ts`). `BUILDER_GUILD_IDS` and
    * `DISCORD_DEV_GUILD_ID` count as listed: a server the operator named for one purpose must not
    * be left because of the other.
    *
@@ -547,7 +548,8 @@ export interface AppConfig {
     readonly devGuildId: string | null;
     /**
      * The only servers this bot serves: `DISCORD_ALLOWED_GUILD_IDS` plus `builderGuildIds`. `null`
-     * when that variable is unset, which serves every server.
+     * when that variable is unset, which serves every server. At startup the bot leaves unlisted
+     * servers only if it is in all of these (`guild-gate.ts`).
      */
     readonly allowedGuildIds: readonly string[] | null;
     /** Servers the environment allows to build: `BUILDER_GUILD_IDS` plus `DISCORD_DEV_GUILD_ID`. */

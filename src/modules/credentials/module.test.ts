@@ -961,6 +961,19 @@ test('A SERVER LINKED TO A REMOVED REPOSITORY is refused with the stale sentence
   assert.equal(writesIn(m.main, m.events), 0);
 });
 
+test('A SERVER WHOSE LINK DOES NOT COUNT is refused: a credential goes neither there nor to the default', async () => {
+  const set = fakeRepoSet([
+    { key: 'main', owner: 'acme', repo: 'bot-modules', isDefault: true },
+    { key: 'events', owner: 'acme', repo: 'events-modules', isDefault: false },
+  ]);
+  const main = fakeSecrets();
+  const events = fakeSecrets();
+  const repos = fakeRepos(set, () => ({ key: 'events', linkedBy: '200000000000000008' }));
+  const svc = new CredentialService(repos, fakeScopedByKey<SecretsPort>(set, { main, events }), fakeAudit());
+  assert.equal(errorOf(await openSet(svc, GUILD)).code, 'config.repos.ignored_link');
+  assert.equal(writesIn(main, events), 0);
+});
+
 test('DM WITHOUT repo: ON A BOT WITH TWO REPOSITORIES is refused, saying which keys to pick from', async () => {
   const m = multi();
   const e = errorOf(await openSet(m.svc, null));

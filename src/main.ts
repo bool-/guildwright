@@ -99,6 +99,7 @@ import { createJobSystem } from '#adapters/system/jobs';
 import { createLogger } from '#adapters/system/logger';
 import { createRateGate } from '#adapters/system/ratelimit';
 import { createSettings } from '#adapters/system/settings';
+import { warnIgnoredRows } from '#adapters/system/ignored-rows';
 import { checkZodSingleCopy, enginePackageRoot, readBuildInfo, readRepoManifest } from '#adapters/system/version';
 
 import {
@@ -587,7 +588,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     // GUILD ROUTING (RFC-001 PR 2.2): a guild's `repo.target` setting, written by `/repo use`.
     // Synchronous - the settings adapter caches per guild - so `resolve` stays safe ahead of a
     // `showModal`.
-    guildMapping: repoTargetReader(settings),
+    // Only a link somebody may still make counts, as with a grant.
+    guildMapping: repoTargetReader(settings, (guildId, linkedBy) => access.userHolds(guildId, 'repos.manage', linkedBy)),
     activity: () => repoActivity,
     // WHICH SERVERS MAY BUILD: the environment's list, or a link the application owner made.
     builderAccess: builderGuildAccess({
@@ -782,15 +784,7 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
 
   if (report.registry.modules.has('builder') && cfg.discord.builderGuildIds.length === 0) logger.warn(NO_BUILDER_GUILDS_WARNING);
 
-  // An upgrade can leave rows that no longer count. Without this the first sign is an approver
-  // being refused, which reads as a bug rather than as a grant the operator has to make again.
-  for (const g of access.ignoredGrants()) {
-    logger.warn(`a grant of ${g.permKey} no longer counts: only the bot owner (DISCORD_OWNER_ID) can grant it, and only to a user. Run /access grant again in that server if they should keep it.`, {
-      guildId: g.guildId,
-      subject: `${g.subject.kind}:${g.subject.id}`,
-      grantedBy: g.grantedBy,
-    });
-  }
+  warnIgnoredRows({ access, settings, repos: github.repos, logger });
 
   // --- (7) jobs: recover BEFORE start ----------------------------------------------------
   jobs.registerJobs(report.registry.jobs);

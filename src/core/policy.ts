@@ -56,6 +56,9 @@ export type Fallback =
  */
 export type GrantAuthority = 'server-manager' | 'operator';
 
+/** Every `GrantAuthority`, for the registry: a manifest is not type-checked when it is loaded. */
+export const GRANT_AUTHORITIES: readonly GrantAuthority[] = ['server-manager', 'operator'];
+
 /** One entry in a module's `permissions` map. `/access` is generated from it. */
 export interface PermissionDecl {
   /** Human sentence shown in `/access` autocomplete. An undocumented key is ungrantable. */

@@ -144,8 +144,13 @@ export async function doctor(io: CliIo, deps: DoctorDeps, opts: { readonly offli
   }
 
   if (cfg !== null) {
+    // The value `.env.example` ships. Discord ids are not one digit repeated, and nothing else would
+    // say so: the bot starts, and simply never recognises its owner.
+    if (/^(\d)\1+$/u.test(cfg.discord.ownerId)) {
+      add('problem', `DISCORD_OWNER_ID is ${cfg.discord.ownerId}, which is a placeholder and not your Discord user id. Nobody could appoint an approver, so nothing could be built. Set it to your own id (docs/SETUP.md).`);
+    }
     const served = cfg.discord.allowedGuildIds;
-    if (served !== null) io.out(`  servers served: ${served.join(', ')}; the bot ignores and leaves any other\n`);
+    if (served !== null) io.out(`  servers served: ${served.join(', ')}; the bot ignores any other, and leaves it if it is in every server listed\n`);
     else add('note', 'DISCORD_ALLOWED_GUILD_IDS is not set, so the bot answers in every server that adds it. Set it to the ids of the servers you mean to serve.');
   }
   if (cfg !== null && builderLoads) {

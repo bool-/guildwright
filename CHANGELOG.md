@@ -18,20 +18,34 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
   with `access.manage` can still list and revoke these two.
 - **Existing grants are checked again.** One of these two keys that was granted by anybody else, or
   to a role, no longer counts. The boot log names each one, and `/access list` marks it `(ignored)`.
+- **`/request retry` dispatches only for somebody who could approve the request.** For anybody else,
+  its requester included, a failed build goes back to an approval card, as an expired one always
+  did. Before, one approval was enough to run a failed build again `maxRetries` times.
+- **The approver is checked again before a build is dispatched.** The request row now records them
+  (migration `0009_approver.sql`). If they may no longer approve, or nobody is on record, nothing is
+  dispatched and the request goes back to an approval card. A build already running is left alone.
+- **A `/repo use` link counts only while its author may choose the repository**: the owner, or a user
+  who holds a `repos.manage` grant the owner made. A server with any other link, or one with no
+  author on record, builds nothing until it is linked again; it does not fall back to the default
+  repository. The boot log names each one, and `/repo show` says it is ignored.
+- BREAKING: `ReposPort.target` can answer `{ kind: 'ignored', key, linkedBy }`. `resolve` is null.
+- `guildwright doctor` reports a placeholder `DISCORD_OWNER_ID` (one digit repeated) as a problem.
 - New optional `grantableBy: 'operator'` on a permission declaration, for a module whose key reaches
   outside the server it is used in. Omitted means `'server-manager'`, which is today's behaviour.
+  Any other value stops the boot.
 - BREAKING: `AccessPort.grant` and `grantByKey` refuse such a key unless the operator is granting it
   to a user, and `check` ignores any other grant of it.
 
 ### Choose the servers the bot serves
 
-- **New optional `DISCORD_ALLOWED_GUILD_IDS`.** In a server that is not listed the bot answers
-  nothing, and it leaves: at startup, and as soon as it is added to a new one. `BUILDER_GUILD_IDS`
+- **New optional `DISCORD_ALLOWED_GUILD_IDS`.** In a server that is not listed the bot ignores every
+  command, and it leaves: at startup, and as soon as it is added to a new one. `BUILDER_GUILD_IDS`
   and `DISCORD_DEV_GUILD_ID` count as listed. A server that was only linked with `/repo use` does
   not, and a request already approved there is not dispatched.
 - **Unset changes nothing**, except a warning at boot when the bot is in more than one server.
-- **A list that matches none of the bot's servers leaves none of them**, because leaving cannot be
-  undone from the bot. It answers nowhere and logs an error instead.
+- **If the bot is not in every listed server, it leaves none at startup.** That id may be a typo for
+  a server it would leave, and leaving cannot be undone from the bot. It logs an error naming the id
+  and ignores the unlisted servers all the same.
 - `guildwright doctor` prints the servers the bot serves, or notes that the list is not set.
 - BREAKING: `template/.env.example` documents `DISCORD_ALLOWED_GUILD_IDS`, `template/README.md` says
   who can grant `builder.approve`, and `template/AGENTS.md` documents `grantableBy`.
@@ -39,9 +53,15 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 ### Upgrading
 
 1. From the `DISCORD_OWNER_ID` account, run `/access list` in each server that builds, and
-   `/access grant` again, to a user, for every approver marked `(ignored)`.
-2. Set `DISCORD_ALLOWED_GUILD_IDS` to every server you mean to serve, including those you linked with
-   `/repo use`, and restart (`docs/SETUP.md` section 3).
+   `/access grant` again, to a user, for every approver marked `(ignored)`. The owner has to be a
+   member of a server to do this.
+2. Read the boot log for `/repo use` links that no longer count, and run `/repo use` again from the
+   `DISCORD_OWNER_ID` account in each of those servers. Until then nothing can be built from them.
+3. Requests that were approved but not yet dispatched, and whose approver no longer counts, come back
+   as new approval cards. So does one that `/request retry` put in the queue before the upgrade,
+   because it has no approver on record. Approve or reject them.
+4. Set `DISCORD_ALLOWED_GUILD_IDS` to every server you mean to serve, including those you linked with
+   `/repo use`, and restart (`docs/SETUP.md` section 3). List only servers the bot is in.
 
 ## 4.0.0-beta.1
 

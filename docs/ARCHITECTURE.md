@@ -194,7 +194,7 @@ because the failure only ever appears on the day somebody restores.
 
    **The token is single-use and expiring.** Dispatch inputs print in plaintext, so the token
    itself could be copied out of a finished run's log and re-dispatched. The `approval_id` is
-   minted by the Approve click (or by `/request retry`), written in the same compare-and-set
+   minted by the Approve click (or by an approver's `/request retry`), written in the same compare-and-set
    that wins the race, and consumed once by the workflow: a run-list scan keyed on the run name
    (which nothing inside a run can rename or delete) and then an atomic `refs/approvals/<id>`
    ref. `approval_issued_at` is signed at dispatch time and compared to the run's own
@@ -219,14 +219,20 @@ because the failure only ever appears on the day somebody restores.
     "has Manage Server here", which anybody has in a server they created; an unlinked server also
     resolves to the default repository. So `ReposPort.builderAccess` is a separate question,
     answered only by the environment (`BUILDER_GUILD_IDS`, `DISCORD_DEV_GUILD_ID`) or by a
-    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by anybody else does not count: being
-    trusted to choose the repository is not being trusted to turn builds on. Filing, sponsoring, approving, retrying,
-    revising and storing a credential all ask it, and the dispatch pass asks again.
+    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by a user they granted `repos.manage`
+    chooses the repository without turning builds on, and a link by anybody else is ignored: the
+    server then has no repository, rather than quietly getting the default one. Filing, sponsoring,
+    approving, retrying, revising and storing a credential all ask it, and the dispatch pass asks
+    again. That pass also re-checks the person who approved: the row records them, and if they may
+    no longer approve, the request goes back for approval.
 13. **The operator can name the only servers the bot serves.** With `DISCORD_ALLOWED_GUILD_IDS` set,
     the router drops every interaction and message from any other server before a handler is looked
     up, and `src/adapters/discord/guild-gate.ts` leaves that server. Both halves are needed: an
-    interaction can come from a server the bot is not a member of. Unset serves every server, with a
-    warning at boot once there is more than one.
+    interaction can come from a server the bot is not a member of. At startup it leaves nothing
+    unless the bot is in every listed server, because an id it is not in may be a typo for one it
+    would leave. A background job can still post to a card in an unlisted server until the bot is
+    out of it: jobs do not go through the router. Unset serves every server, with a warning at boot
+    once there is more than one.
 
 Verified live: dispatching with a malformed `request_id` failed at step 1 and **skipped the agent step
 entirely**.

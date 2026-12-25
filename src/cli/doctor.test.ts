@@ -156,6 +156,13 @@ async function onlineDoctor(gh: FakeGithub, env: Readonly<Record<string, string>
   }
 }
 
+test('doctor flags the placeholder DISCORD_OWNER_ID that .env.example ships: with it nobody can appoint an approver', async () => {
+  const { code, c } = await onlineDoctor(fakeGithub(), { DISCORD_OWNER_ID: '000000000000000000' });
+  assert.equal(code, 1, c.all());
+  assert.match(c.all(), /DISCORD_OWNER_ID is 000000000000000000, which is a placeholder/u);
+  assert.doesNotMatch((await onlineDoctor(fakeGithub())).c.all(), /placeholder and not your Discord user id/u);
+});
+
 test('doctor says which servers may build', async () => {
   const { code, c } = await onlineDoctor(fakeGithub(), { BUILDER_GUILD_IDS: '100000000000000001', DISCORD_DEV_GUILD_ID: '100000000000000002' });
   assert.equal(code, 0, c.all());
@@ -166,7 +173,7 @@ test('doctor says which servers may build', async () => {
 test('doctor says which servers the bot serves, and says so when that is all of them', async () => {
   const listed = await onlineDoctor(fakeGithub(), { DISCORD_ALLOWED_GUILD_IDS: '100000000000000001', BUILDER_GUILD_IDS: '100000000000000002' });
   assert.equal(listed.code, 0, listed.c.all());
-  assert.match(listed.c.all(), /servers served: 100000000000000001, 100000000000000002; the bot ignores and leaves any other/u);
+  assert.match(listed.c.all(), /servers served: 100000000000000001, 100000000000000002; the bot ignores any other, and leaves it if it is in every server listed/u);
   const open = await onlineDoctor(fakeGithub(), {});
   assert.equal(open.code, 0, 'optional, so not a problem');
   assert.match(open.c.all(), /note: DISCORD_ALLOWED_GUILD_IDS is not set, so the bot answers in every server that adds it/u);
