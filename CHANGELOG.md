@@ -6,6 +6,43 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
+## Unreleased (4.0.0)
+
+### Only the bot owner appoints approvers
+
+- **`builder.approve` and `repos.manage` can be granted only by the `DISCORD_OWNER_ID` account, and
+  only to a user.** Before, anybody with Manage Server could run `/access grant` for any key, so in
+  a server allowed to build, a manager could file a request, make a second account of theirs an
+  approver, and run a prompt of their choosing in the operator's repository. A role is refused
+  because server managers decide who holds one. Every other key is granted as before, and anybody
+  with `access.manage` can still list and revoke these two.
+- **Existing grants are checked again.** One of these two keys that was granted by anybody else, or
+  to a role, no longer counts. The boot log names each one, and `/access list` marks it `(ignored)`.
+- New optional `grantableBy: 'operator'` on a permission declaration, for a module whose key reaches
+  outside the server it is used in. Omitted means `'server-manager'`, which is today's behaviour.
+- BREAKING: `AccessPort.grant` and `grantByKey` refuse such a key unless the operator is granting it
+  to a user, and `check` ignores any other grant of it.
+
+### Choose the servers the bot serves
+
+- **New optional `DISCORD_ALLOWED_GUILD_IDS`.** In a server that is not listed the bot answers
+  nothing, and it leaves: at startup, and as soon as it is added to a new one. `BUILDER_GUILD_IDS`
+  and `DISCORD_DEV_GUILD_ID` count as listed. A server that was only linked with `/repo use` does
+  not, and a request already approved there is not dispatched.
+- **Unset changes nothing**, except a warning at boot when the bot is in more than one server.
+- **A list that matches none of the bot's servers leaves none of them**, because leaving cannot be
+  undone from the bot. It answers nowhere and logs an error instead.
+- `guildwright doctor` prints the servers the bot serves, or notes that the list is not set.
+- BREAKING: `template/.env.example` documents `DISCORD_ALLOWED_GUILD_IDS`, `template/README.md` says
+  who can grant `builder.approve`, and `template/AGENTS.md` documents `grantableBy`.
+
+### Upgrading
+
+1. From the `DISCORD_OWNER_ID` account, run `/access list` in each server that builds, and
+   `/access grant` again, to a user, for every approver marked `(ignored)`.
+2. Set `DISCORD_ALLOWED_GUILD_IDS` to every server you mean to serve, including those you linked with
+   `/repo use`, and restart (`docs/SETUP.md` section 3).
+
 ## 4.0.0-beta.1
 
 Beta for 4.0.0, published under the npm `next` tag; `latest` stays on 3.0.0. Later betas may break

@@ -83,6 +83,23 @@ test('BUILDER_GUILD_IDS: absent or blank allows NO server; DISCORD_DEV_GUILD_ID 
   }
 });
 
+test('DISCORD_ALLOWED_GUILD_IDS: unset serves every server; set, it includes every server named for builds; blank is refused', () => {
+  const allowed = (extra: Readonly<Record<string, string>>): readonly string[] | null | string => {
+    const cfg = loadConfig({ ...BASE, ...extra });
+    return cfg.ok ? cfg.value.discord.allowedGuildIds : 'refused';
+  };
+  assert.equal(allowed({}), null);
+  assert.equal(allowed({ BUILDER_GUILD_IDS: '100000000000000001' }), null, 'a build list alone does not close the bot to other servers');
+  assert.deepEqual(allowed({ DISCORD_ALLOWED_GUILD_IDS: ' 100000000000000001, 100000000000000002 ,' }), ['100000000000000001', '100000000000000002']);
+  assert.deepEqual(
+    allowed({ DISCORD_ALLOWED_GUILD_IDS: '100000000000000001', BUILDER_GUILD_IDS: '100000000000000001,100000000000000002', DISCORD_DEV_GUILD_ID: '100000000000000003' }),
+    ['100000000000000001', '100000000000000002', '100000000000000003'],
+    'the bot must not leave a server the operator named elsewhere in the same file',
+  );
+  for (const blank of ['', ' ', ',']) assert.match(configError({ ...BASE, DISCORD_ALLOWED_GUILD_IDS: blank }), /delete the line to serve every server/u);
+  assert.match(configError({ ...BASE, DISCORD_ALLOWED_GUILD_IDS: '*' }), /must be server ids separated by commas/u);
+});
+
 test('App mode with an inline key: the PEM is a Secret, the ids are numbers, the installation id is optional', () => {
   const cfg = loadConfig({ ...NO_GITHUB_AUTH, GITHUB_APP_ID: '424242', GITHUB_APP_PRIVATE_KEY: PEM });
   assert.ok(cfg.ok, cfg.ok ? '' : cfg.error.internal ?? '');

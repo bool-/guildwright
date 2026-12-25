@@ -146,6 +146,16 @@ test('builderGuildAccess: only the environment, or a link the application owner 
   }
 });
 
+test('builderGuildAccess: DISCORD_ALLOWED_GUILD_IDS outranks a link the application owner made', () => {
+  const OWNER = '200000000000000001';
+  const link: JsonObject = { key: 'main', linkedBy: OWNER };
+  const listing = (allowedGuildIds: readonly string[] | null) =>
+    builderGuildAccess({ configuredGuildIds: [], operatorId: OWNER, settings: { get: () => link }, allowedGuildIds })(guild('100000000000000002'));
+  assert.deepEqual(listing(null), { allowed: true, via: 'operator-link' });
+  assert.deepEqual(listing(['100000000000000002']), { allowed: true, via: 'operator-link' });
+  assert.deepEqual(listing(['100000000000000001']), { allowed: false }, 'a job approved before the server was dropped must not dispatch');
+});
+
 test('the refusal tells whoever reads it which server id to set, and where', () => {
   const e = builderGuildNotAllowedError('100000000000000001');
   assert.equal(

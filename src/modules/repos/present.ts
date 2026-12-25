@@ -4,7 +4,7 @@
  * THE TWO PERMISSION KEYS, and why they differ (RFC-001 7.2):
  *
  *  - `repos.manage` (`/repo use`, `/repo clear`) falls back to `nobody`: the operator only
- *    (`DISCORD_OWNER_ID` passes as the application owner) or an explicit `/access grant`. Which
+ *    (`DISCORD_OWNER_ID` passes as the application owner) or a user they granted it to. Which
  *    repository - which trust domain - a server's requests land in is the operator's decision;
  *    a server admin must not be able to point their server at another of the operator's
  *    repositories.

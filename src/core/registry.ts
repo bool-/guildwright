@@ -524,6 +524,7 @@ export function buildCatalog(report: LoadReport, deadlineMs = HEALTH_TIMEOUT_MS)
         permKey,
         summary: p.decl.summary,
         fallback: p.decl.fallback,
+        grantableBy: p.decl.grantableBy ?? 'server-manager',
       }));
     },
     async health(): Promise<readonly CatalogHealth[]> {

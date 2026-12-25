@@ -111,3 +111,12 @@ test('the composition root wires the repo.target mapping and every module\'s rep
   assert.match(code, /activity: \(\) => repoActivity/u, 'activity() must be late-bound to the installed modules');
   assert.match(code, /repoActivity = \[\.\.\.report\.registry\.installed\.values\(\)\]/u, 'and filled from them after install');
 });
+
+/** Read off the source for the same reason. Each part is tested against the real adapters. */
+test('the composition root wires DISCORD_ALLOWED_GUILD_IDS into the router, the gate and the builder, and the operator into /access', () => {
+  const code = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  assert.match(code, /attachRouter\(client, \{[^}]*allowedGuildIds: cfg\.discord\.allowedGuildIds/u, 'the router must refuse an unlisted server');
+  assert.match(code, /attachGuildGate\(client, \{ allowed: cfg\.discord\.allowedGuildIds, logger \}\);\n\n {2}const loggedIn = await login\(/u, 'and the gate must be listening before login');
+  assert.match(code, /builderGuildAccess\(\{[^}]*allowedGuildIds: cfg\.discord\.allowedGuildIds/u, 'and a queued build must not outlive the list');
+  assert.match(code, /operatorId: cfg\.discord\.ownerId,\n {4}operatorGranted: operatorGrantedFromCatalog\(catalogPort\)/u, 'only DISCORD_OWNER_ID grants the operator\'s keys');
+});

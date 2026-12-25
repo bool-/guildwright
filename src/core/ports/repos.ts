@@ -349,26 +349,32 @@ export function repoTargetReader(settings: SettingsReader): (guildId: GuildId) =
 /**
  * THE BUILDER'S GUILD ALLOW-LIST, as the function `createReposPort` takes.
  *
- * WHAT IT CLOSES. Every per-guild permission bottoms out in "has Manage Server in THIS server":
- * that is who may run `/access grant`, and `/access grant` can hand out any declared key,
- * `builder.approve` and `repos.manage` included. In a server somebody else created they hold
- * Manage Server, so without this check inviting the bot was enough to file a request, approve it
- * from a second account, and run a prompt of their choosing against the operator's repository.
+ * WHAT IT CLOSES. An unlinked server resolves to the default repository, and in a server somebody
+ * else created they hold Manage Server. When this was written, that was enough to grant
+ * `builder.approve` to a second account and run a prompt of their choosing against the operator's
+ * repository. The key is now `grantableBy: 'operator'`, and this check stands on its own all the
+ * same: an approver the operator trusts in one server says nothing about another server.
  *
  * SO ONLY TWO THINGS COUNT, and a server manager can produce neither:
  *
  *  - `configured`: the guild id is in the bot's own environment;
  *  - `operator-link`: the guild's `/repo use` link was made by the application owner. A link made
- *    by anybody else still routes requests, but it does NOT allow them - `repos.manage` is
- *    grantable by a server manager, so counting it would reopen the same hole one command later.
+ *    by anybody else still routes requests, but it does NOT allow them: being trusted to choose
+ *    the repository is not being trusted to turn builds on.
+ *
+ * `allowedGuildIds` (`DISCORD_ALLOWED_GUILD_IDS`, null when unset) outranks a link: a request
+ * approved in a server the operator has since taken off that list must not still be dispatched.
  */
 export function builderGuildAccess(input: {
   readonly configuredGuildIds: readonly string[];
   readonly operatorId: string;
   readonly settings: SettingsReader;
+  readonly allowedGuildIds?: readonly string[] | null;
 }): (guildId: GuildId) => BuilderGuildAccess {
   const configured = new Set(input.configuredGuildIds);
+  const served = input.allowedGuildIds ?? null;
   return (guildId) => {
+    if (served !== null && !served.includes(guildId)) return { allowed: false };
     if (configured.has(guildId)) return { allowed: true, via: 'configured' };
     if (readRepoLinkAuthor(input.settings, guildId) === input.operatorId) return { allowed: true, via: 'operator-link' };
     return { allowed: false };

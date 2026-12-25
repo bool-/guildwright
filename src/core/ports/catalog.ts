@@ -12,6 +12,8 @@
  * (which imports the module contract, which imports the ports).
  */
 
+import type { GrantAuthority } from '#core/policy';
+
 /** One command, as `/help` needs it. */
 export interface CatalogCommand {
   readonly moduleId: string;
@@ -31,6 +33,8 @@ export interface CatalogPermission {
   readonly permKey: string;
   readonly summary: string;
   readonly fallback: string;
+  /** Who may grant the key (`GrantAuthority`). Absent means `server-manager`. */
+  readonly grantableBy?: GrantAuthority;
 }
 
 /** One module, as `/help` and `/status` need it. */

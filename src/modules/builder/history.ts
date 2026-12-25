@@ -215,8 +215,8 @@ function listCommand(deps: HistoryDeps): CommandSpec {
             // stop - the dead end `AppError.nextStep` exists to make impossible.
             error: errors.forbidden(
               'builder.approve',
-              'a server admin',
-              'Ask an admin to run /access grant builder.approve for you, or run /request list without `all` to see your own requests.',
+              'the bot owner',
+              'Ask the bot owner to run /access grant builder.approve for you, or run /request list without `all` to see your own requests.',
             ),
           };
         }
@@ -1200,8 +1200,8 @@ async function loadForAction(deps: HistoryDeps, inv: Invocation): Promise<Result
     return Err(
       errors.forbidden(
         'builder.approve',
-        'a server admin',
-        'You can only act on requests you opened. Run /request list to see them, or ask an admin for /access grant builder.approve.',
+        'the bot owner',
+        'You can only act on requests you opened. Run /request list to see them, or ask the bot owner for /access grant builder.approve.',
       ),
     );
   }

@@ -43,12 +43,27 @@ export type Fallback =
   /** Nobody until explicitly granted - the correct default for anything that spends money. */
   | 'nobody';
 
-/** One entry in a module's `permissions` map. Both fields exist so `/access` is generated. */
+/**
+ * WHO MAY HAND A KEY OUT with `/access grant`.
+ *
+ *  - `server-manager`: whoever holds `access.manage` in that server. Right for anything whose
+ *    effects stay inside the server.
+ *  - `operator`: only the application owner (`DISCORD_OWNER_ID`), and only to a named USER. For a
+ *    key that runs code, spends money or reaches a repository OUTSIDE the server. Whoever creates
+ *    a server manages it, so a server manager must not be able to hand such a key to a second
+ *    account of theirs; and a server manager decides who holds a role, so a role grant would give
+ *    them the same power by another route.
+ */
+export type GrantAuthority = 'server-manager' | 'operator';
+
+/** One entry in a module's `permissions` map. `/access` is generated from it. */
 export interface PermissionDecl {
   /** Human sentence shown in `/access` autocomplete. An undocumented key is ungrantable. */
   readonly summary: string;
   /** The L2 default, read from the registry by the resolver - never from a `PermissionRef`. */
   readonly fallback: Fallback;
+  /** Who may grant the key. Omitted means `server-manager`. See `GrantAuthority`. */
+  readonly grantableBy?: GrantAuthority;
 }
 
 /** The manifest shape. `defineModule` infers `ctx.perms` from it. */

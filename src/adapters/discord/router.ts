@@ -86,6 +86,7 @@ import {
 import { parseHttpsUrl, sanitizeStored, toEnum, wrapUserText, type UserText } from '#core/text';
 import type { SurfaceRef, View, ViewNode } from '#core/view';
 import { interactionScopedReply, interactionToken, answerAutocomplete, type InteractionScopedReply } from '#adapters/discord/client';
+import { servesGuild } from '#adapters/discord/guild-gate';
 
 // ---------------------------------------------------------------------------------------
 // The 3-second contract
@@ -180,6 +181,8 @@ export interface RouterIO {
   readonly clientId: string;
   /** The configured application owner - authorization layer L0. */
   readonly ownerId: string;
+  /** `DISCORD_ALLOWED_GUILD_IDS`: the only servers routed at all. `null` routes every server. */
+  readonly allowedGuildIds: readonly string[] | null;
   /**
    * Enqueue a handoff's durable work.
    *
@@ -1208,6 +1211,7 @@ export function attachRouter(client: Client, io: RouterIO): Router {
   async function runMessage(message: Message): Promise<void> {
     if (message.author.bot || message.author.id === client.user?.id || message.system) return;
     if (io.registry.hooks.size === 0) return;
+    if (!isServed(message.guildId)) return;
 
     if (looksLikeMissingContent({
       content: message.content,
@@ -1335,7 +1339,24 @@ export function attachRouter(client: Client, io: RouterIO): Router {
     });
   };
 
+  const ignored = new Set<string>();
+
+  /**
+   * THE FIRST QUESTION, before a handler is looked up. No reply is sent, not even a refusal: an
+   * unlisted server is one the operator did not choose to talk to. Logged once per server, so the
+   * server cannot fill the operator's log.
+   */
+  function isServed(guildId: string | null): boolean {
+    if (servesGuild(io.allowedGuildIds, guildId)) return true;
+    if (guildId !== null && !ignored.has(guildId)) {
+      ignored.add(guildId);
+      log.warn('ignoring a server that is not in DISCORD_ALLOWED_GUILD_IDS', { guildId });
+    }
+    return false;
+  }
+
   async function dispatchInteraction(interaction: Interaction): Promise<void> {
+    if (!isServed(interaction.guildId)) return undefined;
     if (interaction.isChatInputCommand()) return runCommand(interaction);
     if (interaction.isAutocomplete()) return runAutocomplete(interaction);
     if (interaction.isModalSubmit()) return runModal(interaction);

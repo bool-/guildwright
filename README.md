@@ -51,7 +51,7 @@ only an approver can start a run and merge the code.
 | `/request new` opens a modal, with an optional `model:` (Sonnet 5.6 unless you choose); with no credential stored, the request is filed and its card asks for a **sponsor**: anyone with a credential clicks Sponsor to pay | bot |
 | Otherwise it is validated, redacted, and rate-limited | bot |
 | A well-formed GitHub Issue is filed | bot → GitHub |
-| An Approve / Reject card is posted, gated on `builder.approve` — handed out with `/access grant` | bot |
+| An Approve / Reject card is posted, gated on `builder.approve` — handed out by the bot owner with `/access grant` | bot |
 | Approve is refused until somebody can pay, re-checks who is paying (the sponsor, else the requester) **and how many builds have run today**, then dispatches into **that person's** environment | bot → Actions |
 | Claude Code implements the issue on a deterministic branch and opens a PR | GitHub Actions |
 | The run is polled; the PR link — or a draft PR, or the agent's refusal, or the run log — comes back **as a message that @-mentions the requester** | bot |
@@ -93,7 +93,10 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 - Permissions are **per-server allow-lists**, handed out with `/access grant` and audited. A module
   cannot mint another module's permission key, so `/access` passes a plain string and the adapter
   re-proves it against the boot catalog before minting anything — an undeclared key is refused,
-  which is what keeps permission references unforgeable.
+  which is what keeps permission references unforgeable. The two keys that reach the operator's
+  repositories, `builder.approve` and `repos.manage`, can be granted only by the bot owner.
+- The operator can name the only servers the bot serves (`DISCORD_ALLOWED_GUILD_IDS`). It ignores
+  and leaves any other.
 - Boot verifies the GitHub half of the configuration before reporting ready, so an expired token or
   a renamed workflow fails in one second with the variable named, rather than six hours later as a
   user's build "timing out".
@@ -118,7 +121,8 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 | `/help`, `/status` | anyone |
 
 Approving a build (`builder.approve`) is granted to **nobody** by default, because it spends money.
-`/access grant permission:builder.approve role:@maintainers` is how you create your first approver.
+`/access grant permission:builder.approve user:@reviewer`, run by the bot owner, is how you create
+your first approver.
 
 ## Requirements
 

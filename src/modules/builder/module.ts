@@ -682,9 +682,11 @@ export default defineModule({
   }),
   permissions: {
     // SC-8: two separate keys with separate allow-lists. `approve` spends money, so its
-    // fallback is `nobody` - it must be granted, never inherited.
+    // fallback is `nobody` - it must be granted, never inherited. And only the OPERATOR grants
+    // it: it runs an agent in their repository, so a server manager must not be able to approve
+    // from a second account of theirs.
     request: { summary: 'Open a build request', fallback: 'everyone' },
-    approve: { summary: 'Approve a build request (spends CI credits)', fallback: 'nobody' },
+    approve: { summary: 'Approve a build request (spends CI credits)', fallback: 'nobody', grantableBy: 'operator' },
   },
   publishes: {
     'builder.request_approved': z.object({ requestId: z.string(), issueNumber: z.number(), approverId: z.string() }),

@@ -163,6 +163,15 @@ test('doctor says which servers may build', async () => {
   assert.doesNotMatch(c.all(), /lists no server/u);
 });
 
+test('doctor says which servers the bot serves, and says so when that is all of them', async () => {
+  const listed = await onlineDoctor(fakeGithub(), { DISCORD_ALLOWED_GUILD_IDS: '100000000000000001', BUILDER_GUILD_IDS: '100000000000000002' });
+  assert.equal(listed.code, 0, listed.c.all());
+  assert.match(listed.c.all(), /servers served: 100000000000000001, 100000000000000002; the bot ignores and leaves any other/u);
+  const open = await onlineDoctor(fakeGithub(), {});
+  assert.equal(open.code, 0, 'optional, so not a problem');
+  assert.match(open.c.all(), /note: DISCORD_ALLOWED_GUILD_IDS is not set, so the bot answers in every server that adds it/u);
+});
+
 test('doctor online: a healthy install passes every 5.4 check, and still prints the warnings boot only logged', async () => {
   const gh = fakeGithub();
   const { code, c } = await onlineDoctor(gh, { MODULES_JSON: '{"builder":{"ref":"release"}}' });

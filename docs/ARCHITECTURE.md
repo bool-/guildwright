@@ -175,7 +175,11 @@ because the failure only ever appears on the day somebody restores.
    compromised bot.
 7. **Actions pinned by SHA**, since `v1` is a rolling tag re-pointed on every release.
 8. **Separation of duty**: `builder.request` and `builder.approve` are distinct permission keys with
-   distinct allowlists. Asking is not approving.
+   distinct allowlists. Asking is not approving. A key that reaches outside the server it is used in
+   (`builder.approve`, `repos.manage`) is declared `grantableBy: 'operator'`: only
+   `DISCORD_OWNER_ID` can grant it, and only to a user, because a server manager decides who holds a
+   role. `AccessPort.check` re-reads who made each grant, so one written before the rule existed, or
+   under a previous owner, does not count.
 9. **The approval gate is enforced on GitHub, not only in the bot.** The dispatch carries an
    HMAC-SHA256 over
    `v3.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>.<environment_name>.<model>.<approval_issued_at>.<repository>`,
@@ -211,13 +215,18 @@ because the failure only ever appears on the day somebody restores.
     fails the PR, unless the body carries a `NO-TEST-NEEDED:` line). The second proves only that a
     test file was *touched* — a limit stated in the job, in AGENTS.md and in `docs/KNOWN-ISSUES.md`,
     because a check trusted for more than it does is worse than no check.
-12. **Builds start only in servers the operator allowed.** Permissions are per server and end at
+12. **Builds start only in servers the operator allowed.** Most permissions are per server and end at
     "has Manage Server here", which anybody has in a server they created; an unlinked server also
     resolves to the default repository. So `ReposPort.builderAccess` is a separate question,
     answered only by the environment (`BUILDER_GUILD_IDS`, `DISCORD_DEV_GUILD_ID`) or by a
-    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by anybody else does not count,
-    because a server manager can grant `repos.manage`. Filing, sponsoring, approving, retrying,
+    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by anybody else does not count: being
+    trusted to choose the repository is not being trusted to turn builds on. Filing, sponsoring, approving, retrying,
     revising and storing a credential all ask it, and the dispatch pass asks again.
+13. **The operator can name the only servers the bot serves.** With `DISCORD_ALLOWED_GUILD_IDS` set,
+    the router drops every interaction and message from any other server before a handler is looked
+    up, and `src/adapters/discord/guild-gate.ts` leaves that server. Both halves are needed: an
+    interaction can come from a server the bot is not a member of. Unset serves every server, with a
+    warning at boot once there is more than one.
 
 Verified live: dispatching with a malformed `request_id` failed at step 1 and **skipped the agent step
 entirely**.

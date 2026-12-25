@@ -182,6 +182,20 @@ export const errors = {
     return { kind: 'forbidden', code: `forbidden.${permission}`, permission, grantableBy, userDetail: `You need \`${permission}\`.`, nextStep, internal: null, retryable: false };
   },
 
+  /** The actor may run `/access grant`, but not for this key (`grantableBy: 'operator'`). */
+  forbiddenGrant(permission: string, grantableBy: string, nextStep: string): ForbiddenError {
+    return {
+      kind: 'forbidden',
+      code: `forbidden.${permission}.grant`,
+      permission,
+      grantableBy,
+      userDetail: `Only ${grantableBy} can grant \`${permission}\`.`,
+      nextStep,
+      internal: null,
+      retryable: false,
+    };
+  },
+
   /**
    * Separation of duty: the actor holds the permission but is the requester. Its own text,
    * because "ask someone to grant you the permission" is the wrong remedy.

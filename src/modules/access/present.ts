@@ -8,7 +8,8 @@
  *     exactly the way `builder.approve` does today: the command that hands out permissions
  *     would itself need a grant that only that command can make. Every server manager can
  *     already reconfigure the server; letting them configure the bot's allow-lists is the
- *     smallest fallback that is not a dead end.
+ *     smallest fallback that is not a dead end. The keys that reach outside the server
+ *     (`grantableBy: 'operator'`) are the exception, and the port refuses them, not this file.
  *
  *  2. The permission option is `autocomplete: true`, and the value that comes back is
  *     re-validated against `catalog.permissions()` inside the service. Discord permits a
@@ -20,7 +21,7 @@
  */
 
 import type { AutocompleteChoice, AutocompleteRequest, CommandOption, CommandSpec } from '#core/module';
-import { md, mdInlineCode, mdMention } from '#core/text';
+import { joinSafe, md, mdInlineCode, mdMention } from '#core/text';
 import { limit } from '#core/ratelimit';
 import type { PermissionRef } from '#core/policy';
 import type { GrantSubject } from '#core/ports';
@@ -48,8 +49,9 @@ function mentionOf(s: Subject) {
   return mdMention(s.kind, s.id);
 }
 
-function describeSubjects(subjects: readonly GrantSubject[]): string {
-  return subjects.length === 0 ? '-' : subjects.map(describeSubject).join(', ');
+function describeSubjects(r: AccessRow): string {
+  const all = [...r.subjects.map(describeSubject), ...r.ignored.map((s) => `${describeSubject(s)} (ignored)`)];
+  return all.length === 0 ? '-' : all.join(', ');
 }
 
 export const present = {
@@ -68,7 +70,7 @@ export const present = {
       {
         kind: 'table',
         head: ['permission', 'granted to', 'default'],
-        rows: shown.map((r) => [r.permKey, describeSubjects(r.subjects), r.orphan ? 'orphaned' : r.fallback]),
+        rows: shown.map((r) => [r.permKey, describeSubjects(r), r.orphan ? 'orphaned' : r.fallback]),
       },
     ];
     if (rows.length > shown.length) {
@@ -81,6 +83,13 @@ export const present = {
       kind: 'text',
       md: md`Default ${mdInlineCode('nobody')} with no grant means nobody can use it - not even a server manager. Use ${mdInlineCode('/access grant')}.`,
     });
+    const operatorOnly = rows.filter((r) => r.operatorOnly).map((r) => mdInlineCode(r.permKey));
+    if (operatorOnly.length > 0) {
+      nodes.push({
+        kind: 'text',
+        md: md`Only the bot owner can grant ${joinSafe(operatorOnly, ', ')}, and only to a user, not a role. A grant marked "ignored" was made some other way and does not count.`,
+      });
+    }
     return { accent: 'info', ephemeral: true, nodes };
   },
 

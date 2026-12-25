@@ -60,6 +60,8 @@ function splitList(value: string): string[] {
   return value.split(',').map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
+const guildIdList = z.array(z.string().regex(/^\d{17,20}$/u, 'must be server ids separated by commas (right-click the server, Copy Server ID)'));
+
 /**
  * The environment contract.
  * WHY zod: `z.prettifyError` gives an operator every missing variable at once, instead of one
@@ -75,8 +77,24 @@ export const EnvSchema = z.object({
   /** Guild-scoped command registration in dev; global in prod. */
   DISCORD_DEV_GUILD_ID: snowflake.optional(),
   /**
+   * Comma-separated ids of the ONLY servers this bot serves. In any other it answers nothing, and
+   * it leaves (`src/adapters/discord/guild-gate.ts`). `BUILDER_GUILD_IDS` and
+   * `DISCORD_DEV_GUILD_ID` count as listed: a server the operator named for one purpose must not
+   * be left because of the other.
+   *
+   * UNSET MEANS EVERY SERVER, with a warning once the bot is in more than one. That is safe to
+   * leave as the default because nothing a server manager can do on their own reaches the
+   * operator's repository: see `BUILDER_GUILD_IDS` and `GrantAuthority` in `#core/policy`. SET BUT
+   * EMPTY is refused, because it reads equally well as "every server" and "no server".
+   */
+  DISCORD_ALLOWED_GUILD_IDS: z
+    .string()
+    .transform(splitList)
+    .pipe(guildIdList.min(1, 'must list at least one server id; delete the line to serve every server'))
+    .optional(),
+  /**
    * Comma-separated ids of the servers in which builds may be started. Everything else the bot
-   * does works in any server. `DISCORD_DEV_GUILD_ID` counts as listed, and so does a server the
+   * does works in any server it serves. `DISCORD_DEV_GUILD_ID` counts as listed, and so does a server the
    * application owner linked with `/repo use` (`builderGuildAccess` in `#core/ports/repos`).
    *
    * EMPTY MEANS NO SERVER, never "every server": whoever can invite the bot is Manage Server in
@@ -86,7 +104,7 @@ export const EnvSchema = z.object({
     .string()
     .default('')
     .transform(splitList)
-    .pipe(z.array(z.string().regex(/^\d{17,20}$/u, 'must be server ids separated by commas (right-click the server, Copy Server ID)'))),
+    .pipe(guildIdList),
   /**
    * Request the PRIVILEGED MessageContent intent.
    *
@@ -527,6 +545,11 @@ export interface AppConfig {
     readonly clientId: string;
     readonly ownerId: string;
     readonly devGuildId: string | null;
+    /**
+     * The only servers this bot serves: `DISCORD_ALLOWED_GUILD_IDS` plus `builderGuildIds`. `null`
+     * when that variable is unset, which serves every server.
+     */
+    readonly allowedGuildIds: readonly string[] | null;
     /** Servers the environment allows to build: `BUILDER_GUILD_IDS` plus `DISCORD_DEV_GUILD_ID`. */
     readonly builderGuildIds: readonly string[];
     /** Whether the privileged MessageContent intent was requested. */
@@ -604,6 +627,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
     );
   }
 
+  const builderGuildIds = [...new Set([...e.BUILDER_GUILD_IDS, ...(e.DISCORD_DEV_GUILD_ID === undefined ? [] : [e.DISCORD_DEV_GUILD_ID])])];
   return Ok({
     nodeEnv: e.NODE_ENV,
     logLevel: e.LOG_LEVEL,
@@ -612,7 +636,8 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): R
       clientId: e.DISCORD_CLIENT_ID,
       ownerId: e.DISCORD_OWNER_ID,
       devGuildId: e.DISCORD_DEV_GUILD_ID ?? null,
-      builderGuildIds: [...new Set([...e.BUILDER_GUILD_IDS, ...(e.DISCORD_DEV_GUILD_ID === undefined ? [] : [e.DISCORD_DEV_GUILD_ID])])],
+      allowedGuildIds: e.DISCORD_ALLOWED_GUILD_IDS === undefined ? null : [...new Set([...e.DISCORD_ALLOWED_GUILD_IDS, ...builderGuildIds])],
+      builderGuildIds,
       messageContent: e.DISCORD_MESSAGE_CONTENT,
     },
     github: {

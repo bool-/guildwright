@@ -9,7 +9,8 @@
  * AND THE SECOND LINE IS `permissions.manage.fallback`. It is `guild-admin`, never `nobody`:
  * the command that hands out permissions must not itself need a grant that only it can make.
  * `builder.approve` falls back to `nobody` on purpose - it spends money - which is precisely
- * why a working `/access` has to exist before that default is survivable.
+ * why a working `/access` has to exist before that default is survivable. Holding `access.manage`
+ * is not enough for that key, though: it is `grantableBy: 'operator'`.
  */
 
 import { z } from 'zod';
@@ -28,6 +29,8 @@ const SAMPLE: readonly AccessRow[] = [
     summary: 'View, grant and revoke permission grants in this server',
     fallback: 'guild-admin',
     subjects: [],
+    ignored: [],
+    operatorOnly: false,
     orphan: false,
   },
   {
@@ -35,6 +38,8 @@ const SAMPLE: readonly AccessRow[] = [
     summary: 'Approve a build request',
     fallback: 'nobody',
     subjects: [],
+    ignored: [],
+    operatorOnly: true,
     orphan: false,
   },
 ];
@@ -59,7 +64,7 @@ export default defineModule({
       previews: {
         empty: present.overview([]),
         list: present.overview(SAMPLE),
-        granted: present.granted('builder.approve', { kind: 'role', id: '300000000000000001' }),
+        granted: present.granted('tags.write', { kind: 'role', id: '300000000000000001' }),
         revoked: present.revoked('builder.approve', { kind: 'user', id: '200000000000000001' }, true),
         nothing: present.revoked('builder.approve', { kind: 'user', id: '200000000000000001' }, false),
       },

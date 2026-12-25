@@ -36,6 +36,9 @@ const DECLARED: Readonly<Record<string, Fallback>> = {
 
 const fallbacks: FallbackResolver = (permKey) => DECLARED[permKey];
 
+/** Declared `grantableBy: 'operator'`, as the builder ships `approve`. */
+const operatorGranted = (permKey: string): boolean => permKey === 'builder.approve';
+
 function guildId(raw = '100000000000000001'): GuildId {
   const r = toGuildId(raw);
   assert.ok(r.ok);
@@ -69,6 +72,8 @@ function subject(over: Partial<AccessSubjectSnapshot> = {}): AccessSubjectSnapsh
 interface Fixture {
   readonly access: AccessControl;
   readonly settings: SettingsStore;
+  /** Another process over the same table: a restart, or a different `DISCORD_OWNER_ID`. */
+  reopen(over: { readonly operatorId?: string; readonly operatorGranted?: (permKey: string) => boolean }): AccessControl;
 }
 
 function fixture(): Fixture {
@@ -76,8 +81,8 @@ function fixture(): Fixture {
   const clock = manualClock();
   const logger = silentLogger();
   const settings = createSettings({ db, clock, logger });
-  const access = createAccess({ db, clock, logger, settings, fallbacks });
-  return { access, settings };
+  const deps = { db, clock, logger, settings, fallbacks, operatorId: OWNER, operatorGranted };
+  return { access: createAccess(deps), settings, reopen: (over) => createAccess({ ...deps, ...over }) };
 }
 
 // ---------------------------------------------------------------------------------------
@@ -97,7 +102,7 @@ test('granting builder.request does not grant builder.approve - asking is not ap
   assert.equal(approve.allowed, false, 'the SAME role must not be able to approve');
   if (approve.allowed) return;
   assert.equal(approve.layer, 'L3-deny');
-  assert.equal(approve.grantableBy, 'a server manager', 'a denial has to name who to ask, as a bare noun phrase');
+  assert.equal(approve.grantableBy, 'the bot owner', 'a denial has to name who to ask, as a bare noun phrase');
 });
 
 test('the two keys keep independent allow-lists, so revoking one leaves the other', () => {
@@ -124,14 +129,92 @@ test('the two keys keep independent allow-lists, so revoking one leaves the othe
 });
 
 // ---------------------------------------------------------------------------------------
+// Keys only the operator grants
+// ---------------------------------------------------------------------------------------
+
+test('THE SECOND ACCOUNT: a server manager cannot grant builder.approve, and the account they tried it for cannot approve', () => {
+  const { access } = fixture();
+  const g = guildId();
+  // ALICE manages the server; BOB is a second account of hers.
+  for (const out of [
+    access.grant(g, APPROVE, { kind: 'user', id: BOB }, ALICE),
+    access.grantByKey(g, 'builder.approve', { kind: 'user', id: BOB }, ALICE),
+    access.grantByKey(g, 'builder.approve', { kind: 'role', id: REVIEWERS }, ALICE),
+  ]) {
+    assert.equal(out.ok, false);
+    if (out.ok) return;
+    assert.equal(out.error.kind, 'forbidden');
+    assert.match(out.error.nextStep, /the bot owner/u, 'and says who can');
+  }
+  assert.deepEqual(access.list(g), [], 'nothing was written');
+  const everything = { roleIds: [REVIEWERS], memberPermissions: (1n << 64n) - 1n };
+  assert.equal(access.check(g, APPROVE, subject({ userId: BOB, ...everything })).allowed, false);
+  assert.equal(access.check(g, APPROVE, subject({ userId: ALICE, ...everything })).allowed, false, 'nor the manager themselves');
+  // What stays inside the server is still theirs to grant.
+  assert.ok(access.grantByKey(g, 'builder.request', { kind: 'role', id: REVIEWERS }, ALICE).ok);
+});
+
+test('the operator still grants builder.approve, to a user, and it works', () => {
+  const { access } = fixture();
+  const g = guildId();
+  assert.ok(access.grantByKey(g, 'builder.approve', { kind: 'user', id: BOB }, OWNER).ok);
+  assert.deepEqual(access.check(g, APPROVE, subject({ userId: BOB })), { allowed: true, layer: 'L1-allowlist' });
+});
+
+test('not to a ROLE, even by the operator: a server manager decides who holds one', () => {
+  const { access } = fixture();
+  const g = guildId();
+  const out = access.grantByKey(g, 'builder.approve', { kind: 'role', id: REVIEWERS }, OWNER);
+  assert.equal(out.ok, false);
+  if (out.ok) return;
+  assert.equal(out.error.kind, 'validation');
+  assert.match(out.error.nextStep, /`user`/u);
+  assert.deepEqual(access.list(g), []);
+});
+
+test('GRANTS FROM BEFORE THE RULE do not survive it: a manager\'s row and a role row stop counting, and are reported', () => {
+  const { reopen } = fixture();
+  const g = guildId();
+  // Written the way every earlier version wrote them, when anybody with access.manage could.
+  const before = reopen({ operatorGranted: () => false });
+  assert.ok(before.grant(g, APPROVE, { kind: 'user', id: BOB }, ALICE).ok);
+  assert.ok(before.grant(g, APPROVE, { kind: 'role', id: REVIEWERS }, OWNER).ok);
+  assert.ok(before.grant(g, APPROVE, { kind: 'user', id: ALICE }, OWNER).ok);
+  assert.ok(before.grant(g, REQUEST, { kind: 'user', id: BOB }, ALICE).ok);
+  assert.equal(before.check(g, APPROVE, subject({ userId: BOB })).allowed, true, 'the hole, as it was');
+
+  const after = reopen({});
+  assert.equal(after.check(g, APPROVE, subject({ userId: BOB })).allowed, false, 'granted by a manager');
+  assert.equal(after.check(g, APPROVE, subject({ userId: BOB, roleIds: [REVIEWERS] })).allowed, false, 'granted to a role');
+  assert.equal(after.check(g, APPROVE, subject({ userId: ALICE })).allowed, true, 'the operator\'s own grant to a user stands');
+  assert.equal(after.check(g, REQUEST, subject({ userId: BOB })).allowed, true, 'an ordinary key is untouched');
+
+  const ignored = after.list(g).filter((r) => r.ignored === true).map((r) => `${r.permKey} ${r.subject.id}`);
+  assert.deepEqual(ignored.sort(), [`builder.approve ${BOB}`, `builder.approve ${REVIEWERS}`]);
+  assert.deepEqual(after.ignoredGrants().map((r) => `${r.guildId} ${r.subject.id}`).sort(), [`${g} ${BOB}`, `${g} ${REVIEWERS}`]);
+
+  // The operator makes the grant again, over the ignored row, and it counts.
+  assert.ok(after.grant(g, APPROVE, { kind: 'user', id: BOB }, OWNER).ok);
+  assert.equal(after.check(g, APPROVE, subject({ userId: BOB })).allowed, true);
+});
+
+test('a new DISCORD_OWNER_ID does not inherit the previous owner\'s approvers', () => {
+  const { access, reopen } = fixture();
+  const g = guildId();
+  assert.ok(access.grant(g, APPROVE, { kind: 'user', id: BOB }, OWNER).ok);
+  assert.equal(reopen({ operatorId: '200000000000000099' }).check(g, APPROVE, subject({ userId: BOB })).allowed, false);
+});
+
+// ---------------------------------------------------------------------------------------
 // Self-approval
 // ---------------------------------------------------------------------------------------
 
 test('the requester cannot approve their own request, even holding the approve grant', () => {
   const { access } = fixture();
   const g = guildId();
-  assert.ok(access.grant(g, APPROVE, { kind: 'role', id: REVIEWERS }, OWNER).ok);
-  const alice = subject({ userId: ALICE, roleIds: [REVIEWERS] });
+  assert.ok(access.grant(g, APPROVE, { kind: 'user', id: ALICE }, OWNER).ok);
+  assert.ok(access.grant(g, APPROVE, { kind: 'user', id: BOB }, OWNER).ok);
+  const alice = subject({ userId: ALICE });
 
   // She may approve in general...
   assert.equal(access.check(g, APPROVE, alice).allowed, true);
@@ -142,7 +225,7 @@ test('the requester cannot approve their own request, even holding the approve g
   assert.equal(own.grantableBy, 'another approver');
 
   // A different holder of the same grant is fine - the rule is about identity, not privilege.
-  const bob = subject({ userId: BOB, roleIds: [REVIEWERS] });
+  const bob = subject({ userId: BOB });
   assert.equal(access.checkSelfApproval({ guildId: g, ref: APPROVE, subject: bob, requesterId: ALICE }).allowed, true);
 });
 
@@ -196,9 +279,9 @@ test('PUBLIC allows without touching the allow-list', () => {
 test('a role allow-list matches on the CLICKER roles, not on who created the card', () => {
   const { access } = fixture();
   const g = guildId();
-  assert.ok(access.grant(g, APPROVE, { kind: 'role', id: REVIEWERS }, OWNER).ok);
-  assert.equal(access.check(g, APPROVE, subject({ userId: BOB, roleIds: [REVIEWERS] })).allowed, true);
-  assert.equal(access.check(g, APPROVE, subject({ userId: BOB, roleIds: [] })).allowed, false);
+  assert.ok(access.grant(g, REQUEST, { kind: 'role', id: REVIEWERS }, OWNER).ok);
+  assert.equal(access.check(g, REQUEST, subject({ userId: BOB, roleIds: [REVIEWERS] })).allowed, true);
+  assert.equal(access.check(g, REQUEST, subject({ userId: BOB, roleIds: [] })).allowed, false);
 });
 
 test('the guild-admin fallback is Manage Server ONLY - Administrator is never expanded', () => {
@@ -272,7 +355,7 @@ test('list reports the grants of one guild only', () => {
   const a = guildId('100000000000000001');
   const b = guildId('100000000000000002');
   assert.ok(access.grant(a, APPROVE, { kind: 'user', id: ALICE }, OWNER).ok);
-  assert.ok(access.grant(b, APPROVE, { kind: 'role', id: REVIEWERS }, OWNER).ok);
+  assert.ok(access.grant(b, APPROVE, { kind: 'user', id: BOB }, OWNER).ok);
 
   const inA = access.list(a);
   assert.equal(inA.length, 1);
@@ -286,8 +369,8 @@ test('list reports the grants of one guild only', () => {
 test('a re-grant refreshes the record instead of duplicating it', () => {
   const { access } = fixture();
   const g = guildId();
-  assert.ok(access.grant(g, APPROVE, { kind: 'user', id: ALICE }, OWNER).ok);
-  assert.ok(access.grant(g, APPROVE, { kind: 'user', id: ALICE }, BOB).ok);
+  assert.ok(access.grant(g, REQUEST, { kind: 'user', id: ALICE }, OWNER).ok);
+  assert.ok(access.grant(g, REQUEST, { kind: 'user', id: ALICE }, BOB).ok);
   const grants = access.list(g);
   assert.equal(grants.length, 1);
   assert.equal(grants[0]?.grantedBy, BOB);

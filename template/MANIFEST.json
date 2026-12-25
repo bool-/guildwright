@@ -5,6 +5,6 @@
     ".github/scripts/verify_approval.py": "cca44eeb3bb9aec03058bde958bdae920e7432d147dafb6d6ba0e46dfa75f88c",
     ".github/workflows/agent-implement-request.yml": "520d1be0ebd3b21af93800790b6eb7ff00f10ebd8a31f0d13dbf55dcf2e73679",
     ".github/workflows/ci.yml": "a48081de858123fb1311c83fe36d6097f9542ac7a358db568c5ce101c9ee8e47",
-    "AGENTS.md": "512227510c1b632ebdd57b78a53106dc6968df8c7e078f914910d612c0fa4265"
+    "AGENTS.md": "7b6faf6ae77f17d352c630fcc55d700b103dead4f841b2cecdfc6b5fe4434300"
   }
 }

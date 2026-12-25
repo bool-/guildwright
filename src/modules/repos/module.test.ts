@@ -16,7 +16,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { createEventBus } from '#core/events';
-import { newRequestId, toChannelId, toGuildId, toRoleId, toUserId, type GuildId, type RoleId, type UserId } from '#core/ids';
+import { newRequestId, toChannelId, toGuildId, toUserId, type GuildId, type RoleId, type UserId } from '#core/ids';
 import type { Args } from '#core/args';
 import type { CommandSpec, InstalledModule, Invocation, Outcome, ProgressHandle } from '#core/module';
 import { permissionRef } from '#core/policy';
@@ -40,7 +40,7 @@ import {
 } from '#core/ports/repos';
 import { fakeAudit, fakeLogger, type FakeAudit } from '#testing/fakes';
 
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createSettings, type SettingsStore } from '#adapters/system/settings';
 import { createTestDb } from '#adapters/system/testdb';
 import { manualClock } from '#adapters/system/clock';
@@ -63,11 +63,6 @@ function guildId(raw = '100000000000000001'): GuildId {
 }
 function userId(raw: string): UserId {
   const r = toUserId(raw);
-  if (!r.ok) throw new Error('fixture');
-  return r.value;
-}
-function roleId(raw: string): RoleId {
-  const r = toRoleId(raw);
   if (!r.ok) throw new Error('fixture');
   return r.value;
 }
@@ -451,12 +446,12 @@ test('repos.manage falls back to NOBODY: a server admin is denied, the operator 
     modules: () => [],
     commands: () => [],
     permissions: () => [
-      { moduleId: 'repos', key: 'manage', permKey: 'repos.manage', summary: manage.summary, fallback: manage.fallback },
+      { moduleId: 'repos', key: 'manage', permKey: 'repos.manage', ...manage },
       { moduleId: 'repos', key: 'view', permKey: 'repos.view', summary: view.summary, fallback: view.fallback },
     ],
     health: async () => [],
   };
-  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog) });
+  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog), operatorId: OPERATOR, operatorGranted: operatorGrantedFromCatalog(catalog) });
   const manageRef = permissionRef('repos', 'manage');
   const viewRef = permissionRef('repos', 'view');
 
@@ -470,9 +465,10 @@ test('repos.manage falls back to NOBODY: a server admin is denied, the operator 
   assert.equal(access.check(GUILD, viewRef, admin).allowed, true, 'a server admin may SEE where its requests go');
   assert.equal(access.check(GUILD, viewRef, member).allowed, false);
 
-  const delegate = roleId('300000000000000001');
-  assert.ok(access.grantByKey(GUILD, 'repos.manage', { kind: 'role', id: delegate }, OPERATOR).ok, 'grantable with /access grant');
-  assert.equal(access.check(GUILD, manageRef, { ...member, roleIds: [delegate] }).allowed, true);
+  const delegate = { kind: 'user', id: member.userId } as const;
+  assert.equal(access.grantByKey(GUILD, 'repos.manage', delegate, admin.userId).ok, false, 'nor may a server admin hand it to anybody');
+  assert.ok(access.grantByKey(GUILD, 'repos.manage', delegate, OPERATOR).ok, 'the operator may, with /access grant');
+  assert.equal(access.check(GUILD, manageRef, member).allowed, true);
 });
 
 test('health says how many repositories are configured and which is the default', async () => {

@@ -29,9 +29,10 @@ export default defineModule({
     /**
      * `nobody`, NOT `guild-admin` (RFC-001 7.2, "Resolved"): which trust domain a server's
      * requests land in is the operator's decision. The application owner passes as layer L0;
-     * anybody else needs an explicit `/access grant repos.manage`.
+     * anybody else needs an explicit `/access grant repos.manage`, which only the owner can make -
+     * a server manager could otherwise point their server at another of the operator's repositories.
      */
-    manage: { summary: 'Link this server to one of the bot\'s repositories, or remove the link', fallback: 'nobody' },
+    manage: { summary: 'Link this server to one of the bot\'s repositories, or remove the link', fallback: 'nobody', grantableBy: 'operator' },
     /** A server's own admins may see where its requests go. */
     view: { summary: 'See which repository this server builds in', fallback: 'guild-admin' },
   },

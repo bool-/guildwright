@@ -143,6 +143,11 @@ export async function doctor(io: CliIo, deps: DoctorDeps, opts: { readonly offli
     }
   }
 
+  if (cfg !== null) {
+    const served = cfg.discord.allowedGuildIds;
+    if (served !== null) io.out(`  servers served: ${served.join(', ')}; the bot ignores and leaves any other\n`);
+    else add('note', 'DISCORD_ALLOWED_GUILD_IDS is not set, so the bot answers in every server that adds it. Set it to the ids of the servers you mean to serve.');
+  }
   if (cfg !== null && builderLoads) {
     const guilds = cfg.discord.builderGuildIds;
     if (guilds.length > 0) io.out(`  builds allowed in servers: ${guilds.join(', ')}, and any the operator linked with /repo use\n`);

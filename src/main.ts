@@ -86,12 +86,13 @@ import {
   type CommandSyncStore,
   type DeployableCommand,
 } from '#adapters/discord/client';
+import { attachGuildGate } from '#adapters/discord/guild-gate';
 import { attachRouter } from '#adapters/discord/router';
 import { logPreflightWarnings, readTemplateGateFiles, resolveGithubAuth } from '#adapters/github/index';
 import { createGithubRepoSet } from '#adapters/github/repo-set';
 import { ensureCoreSchema, openSqlite } from '#adapters/sqlite/db';
 import { readMigrationDir, runCoreMigrations, runMigrations } from '#adapters/sqlite/migrate';
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createAuditLog } from '#adapters/system/audit';
 import { systemClock } from '#adapters/system/clock';
 import { createJobSystem } from '#adapters/system/jobs';
@@ -536,6 +537,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     logger,
     settings,
     fallbacks: fallbacksFromCatalog(catalogPort),
+    operatorId: cfg.discord.ownerId,
+    operatorGranted: operatorGrantedFromCatalog(catalogPort),
   });
   // Persisted in core_ratelimits, so "3 builds per hour" survives a restart. An in-memory
   // counter would make the limit meaningless to anyone who can bounce the process.
@@ -587,7 +590,12 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     guildMapping: repoTargetReader(settings),
     activity: () => repoActivity,
     // WHICH SERVERS MAY BUILD: the environment's list, or a link the application owner made.
-    builderAccess: builderGuildAccess({ configuredGuildIds: cfg.discord.builderGuildIds, operatorId: cfg.discord.ownerId, settings }),
+    builderAccess: builderGuildAccess({
+      configuredGuildIds: cfg.discord.builderGuildIds,
+      operatorId: cfg.discord.ownerId,
+      settings,
+      allowedGuildIds: cfg.discord.allowedGuildIds,
+    }),
   });
   if (!githubSet.ok) return failBootAll(githubSet.error);
   const github = githubSet.value;
@@ -774,6 +782,16 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
 
   if (report.registry.modules.has('builder') && cfg.discord.builderGuildIds.length === 0) logger.warn(NO_BUILDER_GUILDS_WARNING);
 
+  // An upgrade can leave rows that no longer count. Without this the first sign is an approver
+  // being refused, which reads as a bug rather than as a grant the operator has to make again.
+  for (const g of access.ignoredGrants()) {
+    logger.warn(`a grant of ${g.permKey} no longer counts: only the bot owner (DISCORD_OWNER_ID) can grant it, and only to a user. Run /access grant again in that server if they should keep it.`, {
+      guildId: g.guildId,
+      subject: `${g.subject.kind}:${g.subject.id}`,
+      grantedBy: g.grantedBy,
+    });
+  }
+
   // --- (7) jobs: recover BEFORE start ----------------------------------------------------
   jobs.registerJobs(report.registry.jobs);
   const recovered = jobs.recover();
@@ -815,8 +833,12 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     limits: rateGate,
     clientId: cfg.discord.clientId,
     ownerId: cfg.discord.ownerId,
+    allowedGuildIds: cfg.discord.allowedGuildIds,
     enqueueJob: (moduleId, job) => jobPortFor(moduleId).enqueue(job),
   });
+
+  // Attached BEFORE login: `ClientReady` can fire while the rest of this function is awaiting.
+  attachGuildGate(client, { allowed: cfg.discord.allowedGuildIds, logger });
 
   const loggedIn = await login(client, cfg.discord.token);
   if (!loggedIn.ok) {

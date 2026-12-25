@@ -160,7 +160,7 @@ backups that survive WAL mode, log filtering on `service: "guildwright"`), see t
   Claude Code OAuth token once. The bot seals it into that person's GitHub environment and cannot
   read it back. Builds run on the requester's credentials; there is no owner bypass.
 - `/access grant permission:builder.approve user:@someone` - approving a build spends money, so
-  nobody can approve until you grant it.
+  nobody can approve until you grant it. Only you (`DISCORD_OWNER_ID`) can, and only to a user.
 - `/request new` - the idea becomes an issue and an Approve/Reject card; on approval the agent
   opens a pull request here and the card links to it.
 
