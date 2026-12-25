@@ -191,6 +191,8 @@ export function approvalCard(input: {
   readonly requesterId: string;
   readonly issueNumber: number;
   readonly issueUrl: HttpsUrl | null;
+  /** `owner/repo` it builds in, when the bot has several to choose from (`cardRepository`). */
+  readonly repository: string | null;
   readonly retryCount: number;
   /** Present when this approval is for a `/request revise` of an open pull request. */
   readonly revision?: { readonly number: number; readonly prUrl: HttpsUrl | null };
@@ -216,6 +218,7 @@ export function approvalCard(input: {
       // `allowed_mentions: { parse: [] }` means it can never ping.
       { kind: 'field', name: 'Asked by', md: mdMention('user', input.requesterId) },
       { kind: 'field', name: 'Issue', md: issueRef(input.issueNumber, input.issueUrl) },
+      ...(input.repository === null ? [] : [{ kind: 'field' as const, name: 'Repository', md: mdInlineCode(input.repository) }]),
       { kind: 'field', name: 'Model', md: sanitizeStored(buildModelLabel(input.model)) },
       ...(revision === undefined
         ? []
@@ -1146,7 +1149,7 @@ export function concurrencyError(active: ActiveCounts, approvalTtlMs: number): A
  * on the way out (`sanitizeStored` is idempotent on what `recordCard` stored), and the nonce is
  * the one the same statement just wrote, so the card drawn before the change is inert.
  */
-export function approvalCardForRow(row: BuildRow, nonce: CardNonce, retryReason?: RetryReason): View | null {
+export function approvalCardForRow(row: BuildRow, nonce: CardNonce, repository: string | null, retryReason?: RetryReason): View | null {
   if (row.issueNumber === null) return null;
   const kind = (REQUEST_KINDS as readonly string[]).includes(row.cardKind ?? '') ? (row.cardKind as RequestKind) : null;
   return approvalCard({
@@ -1160,6 +1163,7 @@ export function approvalCardForRow(row: BuildRow, nonce: CardNonce, retryReason?
     requesterId: row.requesterId,
     issueNumber: row.issueNumber,
     issueUrl: storedUrl(row.issueUrl),
+    repository,
     // The "put back" sentence is for the moment of re-arming; a redraw does not repeat it.
     retryCount: retryReason === undefined ? 0 : row.retryCount,
     ...(retryReason === undefined ? {} : { retryReason }),

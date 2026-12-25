@@ -100,6 +100,7 @@ import {
 } from '#modules/builder/cards';
 import {
   builderGuildRefusal,
+  cardRepository,
   githubForRow,
   repositoryLabel,
   reopenIssue,
@@ -298,7 +299,7 @@ function cancelCommand(deps: HistoryDeps): CommandSpec {
       // cancel lands while an attempt is already in flight.
       let stoppedPolling = false;
       if (wasRunning) {
-        const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount));
+        const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount, row.approvalVoids));
         if (jobId !== undefined) {
           const cancelled = deps.ports.jobs.cancel(jobId);
           stoppedPolling = cancelled.ok && cancelled.value;
@@ -378,7 +379,7 @@ async function cancelRevision(deps: HistoryDeps, inv: Invocation, row: BuildRow,
   }
   let stoppedPolling = false;
   if (wasRunning) {
-    const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount));
+    const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount, row.approvalVoids));
     if (jobId !== undefined) {
       const cancelled = deps.ports.jobs.cancel(jobId);
       stoppedPolling = cancelled.ok && cancelled.value;
@@ -772,6 +773,7 @@ function reviseCommand(deps: HistoryDeps): CommandSpec {
         requesterId: row.requesterId,
         issueNumber,
         issueUrl: storedUrl(row.issueUrl),
+        repository: cardRepository(deps.ports, row.repoKey),
         retryCount: row.retryCount,
         revision: { number: revision, prUrl: pr.value.url },
         ...fundingOf({ sponsorId: null, needsSponsor: needsSponsor ? 1 : 0 }),
@@ -943,7 +945,7 @@ async function redispatch(
     // `retryCount + 1` because the row has already been bumped. The dead job from the previous
     // attempt may still be in `core_jobs` under the old key, and one live job per (module,
     // dedupeKey) would otherwise drop this enqueue on the floor.
-    dedupeKey: buildDedupeKey(row.id, attempt, row.revisionCount),
+    dedupeKey: buildDedupeKey(row.id, attempt, row.revisionCount, row.approvalVoids),
   });
   if (!enqueued.ok) return { kind: 'fail', error: enqueued.error };
 
@@ -1039,6 +1041,7 @@ async function reArmForApproval(
     requesterId: row.requesterId,
     issueNumber,
     issueUrl: storedUrl(row.issueUrl),
+    repository: cardRepository(deps.ports, row.repoKey),
     retryCount: row.retryCount + 1,
     retryReason: fromState === 'failed' ? 'failed' : 'expired',
     ...(row.revisionCount > 0 ? { revision: { number: row.revisionCount, prUrl: storedUrl(row.prUrl) } } : {}),

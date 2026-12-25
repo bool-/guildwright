@@ -97,6 +97,12 @@ export interface BuildRow {
    */
   readonly revisionCount: number;
   /**
+   * How many times the build job sent this row back because its approval no longer counted
+   * (migration 0010). Not a retry, so it is kept out of `retryCount` and never meets `maxRetries`.
+   * The fourth part of the job dedupe key - see `buildDedupeKey`.
+   */
+  readonly approvalVoids: number;
+  /**
    * WHO PAYS when it is not the requester (migration 0007): set only by that person's own Sponsor
    * click, cleared on every re-arm. Null: the requester pays.
    */
@@ -155,6 +161,7 @@ export type NewBuildRow = Omit<
   | 'updatedAt'
   | 'prUrl'
   | 'retryCount'
+  | 'approvalVoids'
   | 'revisionCount'
   | 'sponsorId'
   | 'needsSponsor'
@@ -414,7 +421,14 @@ export interface BuildRepo {
    *
    * The slot is claimed in this statement too, for the reason given on `reopenForDispatch`.
    */
-  reopenForApproval(claim: SlotReopen & { readonly nonce: string; readonly needsSponsor: boolean }): SlotClaim;
+  reopenForApproval(
+    claim: SlotReopen & {
+      readonly nonce: string;
+      readonly needsSponsor: boolean;
+      /** The build job found the approval void. Counted in `approval_voids`, not as a retry. */
+      readonly voided?: boolean;
+    },
+  ): SlotClaim;
   /**
    * RE-ARM A REQUEST WHOSE PULL REQUEST IS OPEN FOR A REVISION, back in front of an approver.
    *
@@ -524,7 +538,7 @@ const selectRow = (t: SqlIdent): SqlQuery => sql`
          issue_number AS issueNumber, issue_url AS issueUrl,
          run_id AS runId, run_url AS runUrl, pr_url AS prUrl,
          dispatch_attempts AS dispatchAttempts, retry_count AS retryCount,
-         revision_count AS revisionCount,
+         revision_count AS revisionCount, approval_voids AS approvalVoids,
          sponsor_id AS sponsorId, needs_sponsor AS needsSponsor,
          card_excerpt AS cardExcerpt, card_excerpt_truncated AS cardExcerptTruncated,
          card_kind AS cardKind, card_success AS cardSuccess, model,
@@ -749,7 +763,9 @@ export const buildRepo = (db: Db): BuildRepo => {
                               pr_url = CASE WHEN revision_count > 0 THEN pr_url ELSE NULL END,
                               approval_id = NULL, approver_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
                               sponsor_id = NULL, needs_sponsor = ${claim.needsSponsor ? 1 : 0},
-                              dispatch_attempts = 0, retry_count = retry_count + 1,
+                              dispatch_attempts = 0,
+                              retry_count = retry_count + ${claim.voided === true ? 0 : 1},
+                              approval_voids = approval_voids + ${claim.voided === true ? 1 : 0},
                               version = version + 1, updated_at = ${claim.at}
               WHERE id = ${claim.id} AND version = ${claim.expectVersion} AND state IN ('expired', 'failed')
                 AND`,
@@ -913,10 +929,13 @@ export function msUntilUtcDayEnd(nowMs: number): number {
  * arriving on purpose. `reconcile()` recomputes this from the row, so the two agree by
  * construction rather than by memory.
  */
-export function buildDedupeKey(id: RequestId, retryCount: number, revisionCount = 0): string {
+export function buildDedupeKey(id: RequestId, retryCount: number, revisionCount = 0, approvalVoids = 0): string {
   const retried = retryCount === 0 ? `build-${id}` : `build-${id}-r${String(retryCount)}`;
   // A revision's poller is a new job for a row whose first build's job finished long ago; the
   // `-v<k>` suffix keeps it from ever colliding with that one, or with a retry's. Every key an
   // unrevised row has ever used is unchanged.
-  return revisionCount === 0 ? retried : `${retried}-v${String(revisionCount)}`;
+  const revised = revisionCount === 0 ? retried : `${retried}-v${String(revisionCount)}`;
+  // A voided approval's job may still be finishing when the next Approve click queues a new one, so
+  // it needs a key of its own for the same reason a retry does. Again, no older key changes.
+  return approvalVoids === 0 ? revised : `${revised}-a${String(approvalVoids)}`;
 }

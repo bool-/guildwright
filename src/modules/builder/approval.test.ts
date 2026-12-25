@@ -73,6 +73,7 @@ test('Approve mints an approval id and writes it IN the compare-and-set, so only
     const row = h.repo.get(id);
     assert.equal(row?.state, 'dispatching');
     assert.match(row?.approvalId ?? '', UUID, 'the row now carries the approval id');
+    assert.equal(row?.approverId, APPROVER, 'and who clicked: the dispatch pass re-checks THIS person, not the requester');
     assert.equal(row?.approvalIssuedAt, null, 'not signed yet: the dispatch pass stamps that');
     assert.equal(row?.firstDispatchAt, null);
 
@@ -82,6 +83,7 @@ test('Approve mints an approval id and writes it IN the compare-and-set, so only
     const second = await approveAction(h).handle(approveClick(h, id, '666666666666666666'));
     assert.equal(second.kind, 'fail', 'the second approver loses');
     assert.equal(h.repo.get(id)?.approvalId, held, 'and the winner\'s id is untouched');
+    assert.equal(h.repo.get(id)?.approverId, APPROVER, 'nor does the loser become the approver');
 
     // The audit row and the payload no longer disagree about which id is live.
     const audited = h.audit.entries.find((r) => r.action === 'builder.approve');

@@ -122,14 +122,20 @@ export function requestRepositoryGoneError(key: string): AppError {
  * or dispatches a build - and once more by the dispatch pass itself, so a path that forgot to ask
  * still cannot spend. `null` when it may.
  *
+ * AN IGNORED LINK REFUSES TOO, whatever repository the request is in: a request filed through that
+ * link sits in the repository somebody who may not choose one chose, so nothing more is built for
+ * this server until the operator has said where it builds.
+ *
  * NOT asked by reject, cancel, withdraw, expiry or the poll of a run already dispatched: those end
  * or report work, and a server taken off the list must still be able to clean up after itself.
  *
  * Takes the id as text because a row stores it as text; one that is not an id is refused.
  */
-export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess'> }, guildId: string): AppError | null {
+export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess' | 'target'> }, guildId: string): AppError | null {
   const id = toGuildId(guildId);
-  return id.ok && ports.repos.builderAccess(id.value).allowed ? null : builderGuildNotAllowedError(guildId);
+  if (!id.ok || !ports.repos.builderAccess(id.value).allowed) return builderGuildNotAllowedError(guildId);
+  const target = ports.repos.target(id.value);
+  return target.kind === 'ignored' ? ignoredRepositoryLinkError(target.key) : null;
 }
 
 /**
@@ -202,6 +208,15 @@ export function githubForRow<I, B>(ports: GithubScopes<I, B>, row: { readonly re
 export function repositoryLabel(ports: { readonly repos: Pick<ReposPort, 'byKey'> }, key: string): string {
   const repo = ports.repos.byKey(key);
   return repo === null ? key : repoFullName(repo);
+}
+
+/**
+ * The repository line of an approval card, or null when the bot has only one and it says nothing.
+ * The approver is told, because the row keeps the repository it was filed in: after a re-link that
+ * is not the one the server builds in now.
+ */
+export function cardRepository(ports: { readonly repos: Pick<ReposPort, 'byKey' | 'all'> }, key: string): string | null {
+  return ports.repos.all().length > 1 ? repositoryLabel(ports, key) : null;
 }
 
 // ---------------------------------------------------------------------------------------

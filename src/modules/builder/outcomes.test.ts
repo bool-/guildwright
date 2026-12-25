@@ -656,6 +656,7 @@ test('the approval card names the requester with a mention, not a raw `user:` id
     requesterId: REQUESTER,
     issueNumber: 21,
     issueUrl: null,
+    repository: null,
     retryCount: 0,
   });
   const askedBy = view.nodes.find((n) => n.kind === 'field' && n.name === 'Asked by');

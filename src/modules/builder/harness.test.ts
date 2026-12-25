@@ -372,14 +372,15 @@ export function seedRunning(repo: BuildRepo, issueNumber: number, runId: number,
  * Approve a seeded row the way the Approve click does - `approveForDispatch`, with a fresh
  * approval id - against a repository cap of `SEED_SLOTS`, so seeding never tests that cap.
  */
-export function approveSeeded(repo: BuildRepo, id: RequestId, at = NOW, repoKey = 'default'): void {
+export function approveSeeded(repo: BuildRepo, id: RequestId, at = NOW, repoKey = 'default', approverId = APPROVER): void {
   const claimed = repo.approveForDispatch({
     id,
     expectVersion: repo.get(id)?.version ?? 0,
     repoKey,
     at,
     maxConcurrentPerRepo: SEED_SLOTS,
-    approvalId: newApprovalId(), approverId: APPROVER,
+    approvalId: newApprovalId(),
+    approverId,
   });
   assert.equal(claimed, 'claimed', 'fixture: the seeded request must be approved');
 }

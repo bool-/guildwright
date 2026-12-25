@@ -35,6 +35,7 @@ import {
   invocation,
   payloadFor,
   runtime,
+  seedAwaiting,
   seedDispatching,
   seedRunning,
   textOf,
@@ -228,6 +229,35 @@ test('A ROW FROM BEFORE THE COLUMN is judged by its job\'s payload, and one that
     assert.equal(second.h.dispatched.length, 1);
   } finally {
     second.h.close();
+  }
+});
+
+test('THE ROW NAMES THE APPROVER, not the job payload, when they differ', async () => {
+  const STRANGER = '888888888888888888';
+  for (const [onRow, inPayload, builds] of [[APPROVER, STRANGER, true], [STRANGER, APPROVER, false]] as const) {
+    const { h, access } = rig();
+    try {
+      operatorGrants(access, APPROVER);
+      const id = seedAwaiting(h.repo, 42);
+      approveSeeded(h.repo, id, NOW, 'default', onRow);
+      await h.build.run({ ...payloadFor(id, 42), approverId: inPayload }, runtime());
+      assert.equal(h.dispatched.length, builds ? 1 : 0);
+    } finally {
+      h.close();
+    }
+  }
+});
+
+test('SELF-APPROVAL ON DOES NOT MAKE ANYBODY AN APPROVER: a requester without the grant still only gets a card', async () => {
+  const { h } = rig({ allowSelfApproval: true });
+  try {
+    const id = seedRunning(h.repo, 42, 9);
+    assert.ok(h.repo.finish(id, 'failed', NOW));
+    assert.equal((await retry(h, id, REQUESTER)).kind, 'view');
+    assertWaiting(h, id);
+    assert.equal(h.jobs.enqueued.length, 0);
+  } finally {
+    h.close();
   }
 });
 
