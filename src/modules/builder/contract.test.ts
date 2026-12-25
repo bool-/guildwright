@@ -304,7 +304,7 @@ test('the run name carries the approval id, which is what both replay checks key
   // The bot adopts the earlier run of a replayed approval by this same token.
   assert.ok(moduleSource.includes("failedStep === 'approval_replayed'"), 'the bot must recognise the replay report');
   assert.ok(moduleSource.includes('findRunByName(actionsToken.uuid(approvalId.value),'), 'and search by the approval id');
-  assert.ok(moduleSource.includes('findRunOfApproval(gh.builds, row, row.runId)'), 'excluding the refused run');
+  assert.ok(moduleSource.includes("REPLAY_ADOPT_SLACK_MS, undefined, 'oldest')"), 'and take the oldest: only the first run can have consumed it');
 });
 
 test('the run report distinguishes expired and replayed approvals from a plain MAC failure', () => {

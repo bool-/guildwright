@@ -203,7 +203,8 @@ export function toRunStatus(run: {
  *
  * WHY the NEWEST match wins: a retried dispatch produces a second run carrying the same
  * `run-name`, and the one this attempt started is the later one. Ties break on the higher run
- * id, so two callers scanning the same page always agree.
+ * id, so two callers scanning the same page always agree. `pick: 'oldest'` is the mirror image,
+ * for a search by approval id, which only the first run can have consumed.
  *
  * WHY `event` is re-checked even though the request already filtered on it: this function is
  * the thing under test, and a filter that only exists in a query string is a filter no test
@@ -214,16 +215,16 @@ export function matchRunByName(
   runName: string,
   sinceMs: number,
   excludeRunId: number | null = null,
+  pick: 'newest' | 'oldest' = 'newest',
 ): RunSummary | null {
+  const later = (a: RunSummary, b: RunSummary): boolean => a.createdAtMs > b.createdAtMs || (a.createdAtMs === b.createdAtMs && a.id > b.id);
   let best: RunSummary | null = null;
   for (const run of runs) {
     if (run.event !== 'workflow_dispatch') continue;
     if (run.id === excludeRunId) continue;
     if (run.createdAtMs < sinceMs) continue;
     if (!run.name.includes(runName)) continue;
-    if (best === null || run.createdAtMs > best.createdAtMs || (run.createdAtMs === best.createdAtMs && run.id > best.id)) {
-      best = run;
-    }
+    if (best === null || (pick === 'newest' ? later(run, best) : later(best, run))) best = run;
   }
   return best;
 }
@@ -707,7 +708,7 @@ export function createGithubBuilds(input: {
       }
     },
 
-    async findRunByName(runName: ActionsToken, sinceMs: number, excludeRunId?: number): Promise<Result<RunRef | null, AppError>> {
+    async findRunByName(runName: ActionsToken, sinceMs: number, excludeRunId?: number, pick?: 'newest' | 'oldest'): Promise<Result<RunRef | null, AppError>> {
       // `renderActionsToken` is an adapter-only unwrapper; upstream of it the value could not
       // have been free text in the first place (SC-1).
       const needle = renderActionsToken(runName);
@@ -723,7 +724,7 @@ export function createGithubBuilds(input: {
         const parsed = RunListPayload.safeParse(res.data);
         if (!parsed.success) return Err(shapeError('builds.findRunByName', res.status));
 
-        const match = matchRunByName(parsed.data.workflow_runs.map(toRunSummary), needle, sinceMs, excludeRunId ?? null);
+        const match = matchRunByName(parsed.data.workflow_runs.map(toRunSummary), needle, sinceMs, excludeRunId ?? null, pick);
         if (match === null) return Ok(null);
 
         const url = parseHttpsUrl(match.htmlUrl);

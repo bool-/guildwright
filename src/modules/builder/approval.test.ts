@@ -231,11 +231,11 @@ test('on approval_replayed the bot ADOPTS its own earlier run instead of drawing
   // The honest case: attempt 1's POST created run 7 but the answer never arrived; attempt 2
   // created run 9 with the same approval id, and the repository refused run 9. Run 7 is the
   // build the requester paid for.
-  const searches: { runName: string; sinceMs: number; excludeRunId: number | undefined }[] = [];
+  const searches: { runName: string; sinceMs: number; pick: string | undefined }[] = [];
   const earlier = parseHttpsUrl('https://github.com/o/r/actions/runs/7');
   if (!earlier.ok) throw new Error('fixture');
-  const findRunByName: BuildsPort['findRunByName'] = async (runName, sinceMs, excludeRunId) => {
-    searches.push({ runName: renderActionsToken(runName), sinceMs, excludeRunId });
+  const findRunByName: BuildsPort['findRunByName'] = async (runName, sinceMs, _exclude, pick) => {
+    searches.push({ runName: renderActionsToken(runName), sinceMs, pick });
     return Ok({ runId: 7, runUrl: earlier.value });
   };
   const h = harness({}, {
@@ -255,7 +255,7 @@ test('on approval_replayed the bot ADOPTS its own earlier run instead of drawing
 
     assert.equal(searches.length, 1);
     assert.equal(searches[0]?.runName, approvalId, 'searched by the approval id the run name carries');
-    assert.equal(searches[0]?.excludeRunId, 9, 'excluding the refused run, whose name carries the same id');
+    assert.equal(searches[0]?.pick, 'oldest', 'the first run is the one that consumed it');
     assert.equal(searches[0]?.sinceMs, NOW - HOUR - 300_000, 'from the FIRST attempt minus skew, not the latest attempt');
 
     const row = h.repo.get(id);

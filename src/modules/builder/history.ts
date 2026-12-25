@@ -904,6 +904,10 @@ async function redispatch(
   row: BuildRow,
   issueNumber: number,
 ): Promise<Outcome> {
+  // A FRESH APPROVAL. The workflow consumed the previous id (or refused it), so a retry that
+  // re-sent it would be refused as a replay. A retry is a new spend and gets a new id,
+  // written inside the same guarded UPDATE that re-arms the row.
+  const approvalId = newApprovalId();
   const claimed = deps.repo.reopenForDispatch({
     id: row.id,
     expectVersion: row.version,
@@ -914,10 +918,7 @@ async function redispatch(
     // repository, which is where this build will dispatch whatever the guild is linked to now.
     repoKey: row.repoKey,
     maxConcurrentPerRepo: deps.cfg.maxConcurrentPerRepo,
-    // A FRESH APPROVAL. The workflow consumed the previous id (or refused it), so a retry that
-    // re-sent it would be refused as a replay. A retry is a new spend and gets a new id,
-    // written inside the same guarded UPDATE that re-arms the row.
-    approvalId: newApprovalId(),
+    approvalId,
     // The retry is the approval, so whoever ran it is the approver the dispatch pass re-checks.
     approverId: inv.actor.userId,
   });
@@ -939,7 +940,7 @@ async function redispatch(
 
   const enqueued = deps.ports.jobs.enqueue({
     type: 'build',
-    payload: { requestId: row.id, issueNumber, surface },
+    payload: { requestId: row.id, issueNumber, approvalId, surface },
     runAfterMs: inv.at,
     deadlineAtMs: inv.at + deps.cfg.buildDeadlineMs,
     // `retryCount + 1` because the row has already been bumped. The dead job from the previous

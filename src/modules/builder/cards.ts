@@ -200,7 +200,8 @@ export function approvalCard(input: {
   readonly funding?: Funding;
   /**
    * Why it is back on a card: it expired unapproved, it failed and was retried, or the person who
-   * approved it may no longer approve builds (`approval-void`).
+   * approved it may no longer approve builds (`approval-void`), or the server's `/repo use` link
+   * stopped counting (`link-ignored`).
    */
   readonly retryReason?: RetryReason;
 }): View {
@@ -244,12 +245,20 @@ export function approvalCard(input: {
   };
 }
 
-export type RetryReason = 'expired' | 'failed' | 'approval-void';
+export type RetryReason = 'expired' | 'failed' | 'approval-void' | 'link-ignored';
 
 /** Why this request is back in front of an approver; nothing on a first card or a redraw. */
 function retryNodes(reason: RetryReason, retryCount: number, isRevision: boolean, funding: Funding | undefined): readonly ViewNode[] {
   if (reason === 'approval-void') {
     return [{ kind: 'text', md: md`This was approved before, but that approver may no longer approve builds here, so it needs a new approval.` }];
+  }
+  if (reason === 'link-ignored') {
+    return [
+      {
+        kind: 'text',
+        md: md`This was approved before, but this server's link to a repository does not count, so it was not built. The bot operator has to run ${mdInlineCode('/repo use')} here first. Then it needs a new approval.`,
+      },
+    ];
   }
   if (isRevision || retryCount === 0) return [];
   if (reason === 'expired') {

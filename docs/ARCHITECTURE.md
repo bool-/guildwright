@@ -224,8 +224,10 @@ because the failure only ever appears on the day somebody restores.
     server then has no repository, rather than quietly getting the default one. Filing, sponsoring,
     approving, retrying, revising and storing a credential all ask it, and the dispatch pass asks
     again. That pass also re-checks the person who approved: the row records them, and if they may
-    no longer approve, the request goes back for approval. Before giving up on an approval whose
-    dispatch was attempted, the pass looks for a run it already started, and follows that instead.
+    no longer approve, the request goes back for approval. Both are asked again
+    right before the dispatch. Before giving up on an approval whose dispatch was attempted, the
+    pass looks for a run it already started, and follows that instead. A job carries the id of the
+    approval it was queued for, so one that runs late cannot build or fail a newer approval.
 13. **The operator can name the only servers the bot serves.** With `DISCORD_ALLOWED_GUILD_IDS` set,
     the router drops every interaction and message from any other server before a handler is looked
     up, and `src/adapters/discord/guild-gate.ts` leaves that server. Both halves are needed: an
