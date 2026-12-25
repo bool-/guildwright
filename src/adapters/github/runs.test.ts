@@ -172,6 +172,16 @@ test('same-millisecond runs break the tie deterministically, on the higher id', 
   const b = run({ id: 11, name: needle, createdAtMs: NOW });
   assert.equal(matchRunByName([a, b], needle, 0)?.id, 11);
   assert.equal(matchRunByName([b, a], needle, 0)?.id, 11, 'and does not depend on page order');
+  for (const page of [[a, b], [b, a]]) assert.equal(matchRunByName(page, needle, 0, null, 'oldest')?.id, 10, 'nor does the oldest');
+});
+
+test('the oldest match, for a search by approval id - still bounded by the start time and the exclusion', () => {
+  const needle = 'approval-1';
+  const runs = [103, 102, 101, 100].map((id) => run({ id, name: `x ${needle}`, createdAtMs: NOW + id }));
+  assert.equal(matchRunByName(runs, needle, 0, null, 'oldest')?.id, 100);
+  assert.equal(matchRunByName(runs, needle, NOW + 101, null, 'oldest')?.id, 101);
+  assert.equal(matchRunByName(runs, needle, 0, 100, 'oldest')?.id, 101);
+  assert.equal(matchRunByName(runs, needle, 0)?.id, 103, 'the newest stays the default');
 });
 
 test('createdSinceFilter is the >=ISO form GitHub expects, and clamps nonsense', () => {

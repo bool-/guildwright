@@ -628,8 +628,12 @@ export interface BuildsPort {
    * reported `approval_replayed` carries the same approval id in its name as the earlier run
    * it was refused in favour of, and it is the newer of the two, so without the exclusion the
    * search would hand back the refused run itself.
+   *
+   * `pick` says which of several matches: the newest unless told otherwise, or the oldest. A search
+   * by APPROVAL ID wants the oldest: the workflow lets an id through once, so every later run
+   * carrying it was refused.
    */
-  findRunByName(runName: ActionsToken, sinceMs: number, excludeRunId?: number): Promise<Result<RunRef | null, AppError>>;
+  findRunByName(runName: ActionsToken, sinceMs: number, excludeRunId?: number, pick?: 'newest' | 'oldest'): Promise<Result<RunRef | null, AppError>>;
 
   /**
    * How many runs of one workflow GitHub has recorded since `sinceMs`. THE DAILY CAP'S ONLY

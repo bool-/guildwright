@@ -517,6 +517,7 @@ test('dispatch_attempts is raised on every attempt, and the ceiling actually sto
       assert.equal(h.repo.get(id)?.dispatchAttempts, expected, 'and it was COUNTED');
     }
 
+    h.setNow(NOW + 600_000); // a run the last attempt had started would be listed by now
     const final = await h.build.run(payloadFor(id, 42), runtime());
     assert.equal(final.kind, 'failed', 'the ceiling is reached, which it never could be before');
     assert.equal(h.dispatched.length, 0, 'a failing dispatch never reached the port in this fake');

@@ -134,8 +134,14 @@ export function requestRepositoryGoneError(key: string): AppError {
 export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess' | 'target'> }, guildId: string): AppError | null {
   const id = toGuildId(guildId);
   if (!id.ok || !ports.repos.builderAccess(id.value).allowed) return builderGuildNotAllowedError(guildId);
-  const target = ports.repos.target(id.value);
-  return target.kind === 'ignored' ? ignoredRepositoryLinkError(target.key) : null;
+  return ignoredLinkRefusal(ports, guildId);
+}
+
+/** The ignored-link half of `builderGuildRefusal`, for the job, which treats it as a void approval. */
+export function ignoredLinkRefusal(ports: { readonly repos: Pick<ReposPort, 'target'> }, guildId: string): AppError | null {
+  const id = toGuildId(guildId);
+  const target = id.ok ? ports.repos.target(id.value) : null;
+  return target?.kind === 'ignored' ? ignoredRepositoryLinkError(target.key) : null;
 }
 
 /**

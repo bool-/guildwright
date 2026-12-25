@@ -186,7 +186,7 @@ test('APPROVED BEFORE THE UPGRADE, NOT YET DISPATCHED: it goes back for approval
 
     operatorGrants(access, APPROVER);
     approveSeeded(h.repo, id);
-    await h.build.run(payloadFor(id, 42), runtime());
+    await h.build.run({ ...payloadFor(id, 42), approvalId: h.repo.get(id)?.approvalId ?? '' }, runtime());
     assert.equal(h.dispatched.length, 1, 'the same person, once the owner has appointed them');
   } finally {
     h.close();

@@ -21,15 +21,23 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 - **`/request retry` dispatches only for somebody who could approve the request.** For anybody else,
   its requester included, a failed build goes back to an approval card, as an expired one always
   did. Before, one approval was enough to run a failed build again `maxRetries` times.
-- **The approver is checked again before a build is dispatched.** The request row now records them
+- **The approver is checked again before a build is dispatched**, when the job starts and right
+  before the dispatch. The request row now records them
   (migration `0009_approver.sql`). If they may no longer approve, or nobody is on record, nothing is
   dispatched and the request goes back to an approval card. This does not count as a retry
   (migration `0010_approval_voids.sql`). A build that already started is left alone: if a dispatch
-  was attempted and its run not found yet, the bot looks for the run first and follows it.
+  was attempted and its run not found yet, the bot looks for the run first and follows it. It does
+  the same before failing a request that is out of dispatch attempts.
+- **A build job that outlives its approval leaves the request alone.** One that is run again, or
+  given up on after its deadline, no longer fails a request that is waiting for an approval or has a
+  newer one.
+- **When several runs carry one approval, the bot follows the first**, the only one the workflow can
+  have accepted. `BuildsPort.findRunByName` takes an optional `pick: 'oldest'` for this.
 - **A `/repo use` link counts only while its author may choose the repository**: the owner, or a user
   who holds a `repos.manage` grant the owner made. A server with any other link, or one with no
   author on record, builds nothing until it is linked again; it does not fall back to the default
   repository. That includes requests already filed: they cannot be approved, retried or dispatched.
+  One that was already approved goes back to an approval card, and that does not count as a retry.
   The boot log names each one, and `/repo show` says it is ignored.
 - **The approval card names the repository** when the bot is configured for several.
 - BREAKING: `ReposPort.target` can answer `{ kind: 'ignored', key, linkedBy }`. `resolve` is null.
@@ -63,8 +71,8 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
    `DISCORD_OWNER_ID` account in each of those servers. Until then nothing can be built from them.
    Requests filed before that stay in the repository they were filed in, even if you link the server
    to another one. The approval card names it: reject the ones you do not want built there.
-3. Requests that were approved but not yet dispatched, and whose approver no longer counts, come back
-   as new approval cards. So does one that `/request retry` put in the queue before the upgrade,
+3. Requests that were approved but not yet dispatched, and whose approver or `/repo use` link no
+   longer counts, come back as new approval cards. So does one that `/request retry` put in the queue before the upgrade,
    because it has no approver on record. Approve or reject them.
 4. Set `DISCORD_ALLOWED_GUILD_IDS` to every server you mean to serve, including those you linked with
    `/repo use`, and restart (`docs/SETUP.md` section 3). List only servers the bot is in.

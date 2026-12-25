@@ -834,8 +834,8 @@ needs:
 **A link counts only while whoever made it may choose the repository**: you, or a user who still
 holds a `repos.manage` grant that you made. Any other link is ignored, and the server builds nothing
 until it is linked again; it does not fall back to the default repository. Requests already filed
-wait too: they cannot be approved or retried, and one already approved fails instead of being
-dispatched. The boot log names each ignored link, and `/repo show` says so. To fix one, run
+wait too: they cannot be approved or retried, and one already approved goes back to an approval card
+instead of being dispatched. The boot log names each ignored link, and `/repo show` says so. To fix one, run
 `/repo use` in that server.
 
 Run `/repo use` in each server that should not build in the default repository. **A request stays

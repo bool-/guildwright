@@ -499,7 +499,8 @@ test('OUT OF DISPATCH ATTEMPTS is terminal: the row fails and the job does not r
   const h = harness({ dailyRunCap: 4 });
   try {
     const id = seedDispatching(h.repo, 42);
-    for (let i = 0; i < 3; i += 1) h.repo.countDispatchAttempt(id, NOW);
+    // Long enough ago that a run they had started would be listed by now.
+    for (let i = 0; i < 3; i += 1) h.repo.countDispatchAttempt(id, NOW - 600_000);
 
     const outcome = await h.build.run(payloadFor(id, 42), runtime());
 
