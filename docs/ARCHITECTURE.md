@@ -175,7 +175,11 @@ because the failure only ever appears on the day somebody restores.
    compromised bot.
 7. **Actions pinned by SHA**, since `v1` is a rolling tag re-pointed on every release.
 8. **Separation of duty**: `builder.request` and `builder.approve` are distinct permission keys with
-   distinct allowlists. Asking is not approving.
+   distinct allowlists. Asking is not approving. A key that reaches outside the server it is used in
+   (`builder.approve`, `repos.manage`) is declared `grantableBy: 'operator'`: only
+   `DISCORD_OWNER_ID` can grant it, and only to a user, because a server manager decides who holds a
+   role. `AccessPort.check` re-reads who made each grant, so one written before the rule existed, or
+   under a previous owner, does not count.
 9. **The approval gate is enforced on GitHub, not only in the bot.** The dispatch carries an
    HMAC-SHA256 over
    `v3.<request_id>.<approval_id>.<issue_number>.<sha256 of the issue body>.<environment_name>.<model>.<approval_issued_at>.<repository>`,
@@ -190,7 +194,7 @@ because the failure only ever appears on the day somebody restores.
 
    **The token is single-use and expiring.** Dispatch inputs print in plaintext, so the token
    itself could be copied out of a finished run's log and re-dispatched. The `approval_id` is
-   minted by the Approve click (or by `/request retry`), written in the same compare-and-set
+   minted by the Approve click (or by an approver's `/request retry`), written in the same compare-and-set
    that wins the race, and consumed once by the workflow: a run-list scan keyed on the run name
    (which nothing inside a run can rename or delete) and then an atomic `refs/approvals/<id>`
    ref. `approval_issued_at` is signed at dispatch time and compared to the run's own
@@ -211,13 +215,25 @@ because the failure only ever appears on the day somebody restores.
     fails the PR, unless the body carries a `NO-TEST-NEEDED:` line). The second proves only that a
     test file was *touched* — a limit stated in the job, in AGENTS.md and in `docs/KNOWN-ISSUES.md`,
     because a check trusted for more than it does is worse than no check.
-12. **Builds start only in servers the operator allowed.** Permissions are per server and end at
+12. **Builds start only in servers the operator allowed.** Most permissions are per server and end at
     "has Manage Server here", which anybody has in a server they created; an unlinked server also
     resolves to the default repository. So `ReposPort.builderAccess` is a separate question,
     answered only by the environment (`BUILDER_GUILD_IDS`, `DISCORD_DEV_GUILD_ID`) or by a
-    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by anybody else does not count,
-    because a server manager can grant `repos.manage`. Filing, sponsoring, approving, retrying,
-    revising and storing a credential all ask it, and the dispatch pass asks again.
+    `/repo use` link made by `DISCORD_OWNER_ID`. A link made by a user they granted `repos.manage`
+    chooses the repository without turning builds on, and a link by anybody else is ignored: the
+    server then has no repository, rather than quietly getting the default one. Filing, sponsoring,
+    approving, retrying, revising and storing a credential all ask it, and the dispatch pass asks
+    again. That pass also re-checks the person who approved: the row records them, and if they may
+    no longer approve, the request goes back for approval. Before giving up on an approval whose
+    dispatch was attempted, the pass looks for a run it already started, and follows that instead.
+13. **The operator can name the only servers the bot serves.** With `DISCORD_ALLOWED_GUILD_IDS` set,
+    the router drops every interaction and message from any other server before a handler is looked
+    up, and `src/adapters/discord/guild-gate.ts` leaves that server. Both halves are needed: an
+    interaction can come from a server the bot is not a member of. At startup it leaves nothing
+    unless the bot is in every listed server, because an id it is not in may be a typo for one it
+    would leave. A background job can still post to a card in an unlisted server until the bot is
+    out of it: jobs do not go through the router. Unset serves every server, with a warning at boot
+    once there is more than one.
 
 Verified live: dispatching with a malformed `request_id` failed at step 1 and **skipped the agent step
 entirely**.

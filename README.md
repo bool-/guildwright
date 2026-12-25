@@ -51,13 +51,13 @@ only an approver can start a run and merge the code.
 | `/request new` opens a modal, with an optional `model:` (Sonnet 5.6 unless you choose); with no credential stored, the request is filed and its card asks for a **sponsor**: anyone with a credential clicks Sponsor to pay | bot |
 | Otherwise it is validated, redacted, and rate-limited | bot |
 | A well-formed GitHub Issue is filed | bot → GitHub |
-| An Approve / Reject card is posted, gated on `builder.approve` — handed out with `/access grant` | bot |
+| An Approve / Reject card is posted, gated on `builder.approve` — handed out by the bot owner with `/access grant` | bot |
 | Approve is refused until somebody can pay, re-checks who is paying (the sponsor, else the requester) **and how many builds have run today**, then dispatches into **that person's** environment | bot → Actions |
 | Claude Code implements the issue on a deterministic branch and opens a PR | GitHub Actions |
 | The run is polled; the PR link — or a draft PR, or the agent's refusal, or the run log — comes back **as a message that @-mentions the requester** | bot |
 | `/request list` shows what you asked for and where each one got to | bot |
 | `/request cancel` withdraws a request **and asks GitHub to stop the run**, so a build you no longer want stops spending your credits rather than only stopping being watched | bot → Actions |
-| `/request retry` re-arms a failed or expired request, **reopening its issue** so an approver is never asked to fund one GitHub still shows as "not planned" | bot → GitHub |
+| `/request retry` puts a failed or expired request back in front of an approver, **reopening its issue** so nobody is asked to fund one GitHub still shows as "not planned". A failed build runs again at once when an approver retries it | bot → GitHub |
 | `/request revise` sends feedback on an open pull request back to the agent: the revision is written into the issue, approved like a new build, and **pushed to the same PR** | bot → GitHub → Actions |
 | A request nobody approves expires after 48h: issue closed, card resolved, slot freed | bot |
 
@@ -93,7 +93,12 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 - Permissions are **per-server allow-lists**, handed out with `/access grant` and audited. A module
   cannot mint another module's permission key, so `/access` passes a plain string and the adapter
   re-proves it against the boot catalog before minting anything — an undeclared key is refused,
-  which is what keeps permission references unforgeable.
+  which is what keeps permission references unforgeable. The two keys that reach the operator's
+  repositories, `builder.approve` and `repos.manage`, can be granted only by the bot owner.
+- The approver is checked again just before a build is paid for. If they may no longer approve, the
+  request goes back for a new approval.
+- The operator can name the only servers the bot serves (`DISCORD_ALLOWED_GUILD_IDS`). It ignores
+  commands from any other and leaves it.
 - Boot verifies the GitHub half of the configuration before reporting ready, so an expired token or
   a renamed workflow fails in one second with the variable named, rather than six hours later as a
   user's build "timing out".
@@ -109,7 +114,7 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 |---|---|
 | `/request new` | anyone with a stored credential (`builder.request`) |
 | `/request list` · `cancel` · `retry` | the person who asked (`builder.request`); approvers see everyone's list |
-| `/access list` · `/access grant` · `/access revoke` | server managers (`access.manage`) |
+| `/access list` · `/access grant` · `/access revoke` | server managers (`access.manage`); only the bot owner can grant `builder.approve` and `repos.manage` |
 | `/admin jobs` — counts by state, and the oldest running job's age, so "is anything stuck?" has an answer rather than a disclaimer | server managers (`admin.view`) |
 | `/admin audit` — who decided what, which authorization layer allowed it, and which module recorded it; pageable and filterable by action, actor or layer | server managers (`admin.view`) |
 | `/credentials set` · `status` · `model` · `clear` | anyone (`credentials.manage`) |
@@ -118,7 +123,8 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 | `/help`, `/status` | anyone |
 
 Approving a build (`builder.approve`) is granted to **nobody** by default, because it spends money.
-`/access grant permission:builder.approve role:@maintainers` is how you create your first approver.
+`/access grant permission:builder.approve user:@reviewer`, run by the bot owner in that server, is
+how you create your first approver.
 
 ## Requirements
 

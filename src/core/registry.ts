@@ -38,7 +38,7 @@ import type { ErasedJob, InstalledModule, ModuleDescriptor, ModuleManifest } fro
 import { MODULE_ID_RE } from '#core/module';
 import { actionRefFits, CUSTOM_ID_MAX } from '#core/ids';
 import type { PermissionDecl, PermissionRef } from '#core/policy';
-import { isPublic, permissionKey } from '#core/policy';
+import { GRANT_AUTHORITIES, isPublic, permissionKey } from '#core/policy';
 import type { EventBus } from '#core/events';
 import type {
   Capability,
@@ -68,6 +68,8 @@ export type RegistryProblem =
   | { readonly kind: 'duplicate-handler'; readonly moduleId: string; readonly surface: string; readonly name: string }
   /** Two permission keys with the same name inside one module. */
   | { readonly kind: 'duplicate-permission'; readonly moduleId: string; readonly key: string }
+  /** A permission's `grantableBy` is not a `GrantAuthority`, e.g. `'Operator'`. */
+  | { readonly kind: 'unknown-grant-authority'; readonly moduleId: string; readonly key: string; readonly value: string }
   /** Two job types with the same name inside one module: the runner could not dispatch. */
   | { readonly kind: 'duplicate-job'; readonly moduleId: string; readonly type: string }
   /** Two hooks claim the same message prefix, e.g. both want `$request`. */
@@ -228,6 +230,11 @@ export function buildRegistry(installed: readonly InstalledModule[]): Result<Reg
         continue;
       }
       declaredKeys.add(key);
+      // A misspelt `'operator'` must stop the boot, not quietly hand the key to server managers.
+      const authority: unknown = decl.grantableBy;
+      if (authority !== undefined && !GRANT_AUTHORITIES.some((known) => known === authority)) {
+        problems.push({ kind: 'unknown-grant-authority', moduleId: id, key, value: String(authority) });
+      }
       permissions.set(`${id}.${key}`, { moduleId: id, key, decl });
     }
 
@@ -415,6 +422,8 @@ export function describeProblem(p: RegistryProblem): string {
       return `FATAL module "${p.moduleId}" declares ${p.surface} "${p.name}" twice; custom_ids would be ambiguous`;
     case 'duplicate-permission':
       return `FATAL module "${p.moduleId}" declares permission "${p.key}" twice`;
+    case 'unknown-grant-authority':
+      return `FATAL module "${p.moduleId}" declares permission "${p.key}" with grantableBy "${p.value}". Known: ${GRANT_AUTHORITIES.join(', ')}`;
     case 'duplicate-job':
       return `FATAL module "${p.moduleId}" declares job type "${p.type}" twice; a queued job could not be routed`;
     case 'duplicate-prefix':
@@ -524,6 +533,7 @@ export function buildCatalog(report: LoadReport, deadlineMs = HEALTH_TIMEOUT_MS)
         permKey,
         summary: p.decl.summary,
         fallback: p.decl.fallback,
+        grantableBy: p.decl.grantableBy ?? 'server-manager',
       }));
     },
     async health(): Promise<readonly CatalogHealth[]> {

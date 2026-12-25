@@ -323,7 +323,7 @@ test('a retried build the REQUESTER paid for re-dispatches on their credentials,
     if (id === undefined) return;
     assert.equal((await press(h, id, 'approve', APPROVER)).kind, 'handoff');
     h.repo.finish(id, 'failed', NOW);
-    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id } }))).kind, 'view');
+    assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }))).kind, 'view');
     assert.equal(h.repo.get(id)?.state, 'dispatching');
     await dispatchPass(h, id);
     assert.equal(h.builds.signed.at(-1)?.['environmentName'], buildEnvironmentName(REQUESTER));

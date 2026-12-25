@@ -20,13 +20,14 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { toChannelId, toGuildId, toRoleId, toUserId, type ChannelId, type GuildId, type RoleId, type UserId } from '#core/ids';
+import { PERMISSION_BITS } from '#core/permissions';
 import { permissionRef } from '#core/policy';
 import { renderSafeMarkdown, userTextForTest } from '#core/text';
 import type { CatalogPermission, CatalogPort } from '#core/ports';
 import type { View } from '#core/view';
 import { fakeAudit, type FakeAudit } from '#testing/fakes';
 
-import { createAccess, fallbacksFromCatalog, type AccessControl } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog, type AccessControl } from '#adapters/system/access';
 import { createSettings } from '#adapters/system/settings';
 import { createTestDb } from '#adapters/system/testdb';
 import { manualClock } from '#adapters/system/clock';
@@ -35,6 +36,8 @@ import { silentLogger } from '#adapters/system/logger';
 import { AccessAdminService, type MutationInput } from '#modules/access/domain';
 import { accessCommands, describeSubject, present } from '#modules/access/present';
 import accessModule from '#modules/access/module';
+import builderModule from '#modules/builder/module';
+import reposModule from '#modules/repos/module';
 
 // ---------------------------------------------------------------------------------------
 // Fixtures
@@ -49,7 +52,7 @@ const DECLARED: readonly CatalogPermission[] = [
     summary: 'View, grant and revoke permission grants in this server',
     fallback: 'guild-admin',
   },
-  { moduleId: 'builder', key: 'approve', permKey: 'builder.approve', summary: 'Approve a build request', fallback: 'nobody' },
+  { moduleId: 'builder', key: 'approve', permKey: 'builder.approve', summary: 'Approve a build request', fallback: 'nobody', grantableBy: 'operator' },
   { moduleId: 'builder', key: 'request', permKey: 'builder.request', summary: 'Open a build request', fallback: 'guild-admin' },
 ];
 
@@ -86,7 +89,10 @@ function channelId(raw: string): ChannelId {
 }
 
 const GUILD = guildId();
+/** Holds `access.manage` because they manage the server. */
 const ADMIN = userId('200000000000000001');
+/** `DISCORD_OWNER_ID`. */
+const OPERATOR = userId('200000000000000009');
 const ALICE = userId('200000000000000002');
 const REVIEWERS = roleId('300000000000000001');
 
@@ -103,7 +109,7 @@ function fixture(permissions: readonly CatalogPermission[] = DECLARED): Fixture 
   const settings = createSettings({ db, clock, logger });
   const catalog = catalogOf(permissions);
   // The SAME resolver production uses, so "declared" means one thing in both layers.
-  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog) });
+  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog), operatorId: OPERATOR, operatorGranted: operatorGrantedFromCatalog(catalog) });
   const audit = fakeAudit();
   return { svc: new AccessAdminService(access, catalog, audit), access, audit };
 }
@@ -115,7 +121,7 @@ function ask(over: Partial<MutationInput> = {}): MutationInput {
     permission: over.permission ?? userTextForTest('builder.approve'),
     user: 'user' in over ? over.user : ALICE,
     role: 'role' in over ? over.role : undefined,
-    actorId: over.actorId ?? ADMIN,
+    actorId: over.actorId ?? OPERATOR,
   };
 }
 
@@ -232,7 +238,7 @@ test('granting then listing shows the grant, and the underlying check now allows
 test('a role grant works the same way, and the card prints the id revoke needs back', () => {
   const { svc } = fixture();
 
-  const granted = svc.grant(ask({ user: undefined, role: REVIEWERS }));
+  const granted = svc.grant(ask({ permission: userTextForTest('builder.request'), user: undefined, role: REVIEWERS, actorId: ADMIN }));
   assert.ok(granted.ok);
   if (!granted.ok) return;
   assert.deepEqual(granted.value.subject, { kind: 'role', id: REVIEWERS });
@@ -263,7 +269,7 @@ test('a declared key with no grant still shows, with the fallback that explains 
 
 test('a grant whose key no module declares any more is listed as orphaned, not hidden', () => {
   const { access } = fixture();
-  assert.ok(access.grantByKey(GUILD, 'builder.approve', { kind: 'user', id: ALICE }, ADMIN).ok);
+  assert.ok(access.grantByKey(GUILD, 'builder.approve', { kind: 'user', id: ALICE }, OPERATOR).ok);
 
   // The builder module is uninstalled: its keys leave the catalog, the rows stay behind.
   const after = new AccessAdminService(access, catalogOf(DECLARED.slice(0, 1)), fakeAudit());
@@ -273,6 +279,69 @@ test('a grant whose key no module declares any more is listed as orphaned, not h
   assert.ok(orphan !== undefined, 'a row that gates nothing must not vanish from the listing');
   assert.equal(orphan.orphan, true);
   assert.deepEqual(orphan.subjects, [{ kind: 'user', id: ALICE }]);
+});
+
+// ---------------------------------------------------------------------------------------
+// Keys that reach the operator's repositories
+// ---------------------------------------------------------------------------------------
+
+/** The catalog of the SHIPPED manifests, so dropping `grantableBy` from either fails here. */
+const SHIPPED: readonly CatalogPermission[] = [accessModule, builderModule, reposModule].flatMap(({ manifest }) =>
+  Object.entries(manifest.permissions).map(([key, decl]) => ({ moduleId: manifest.id, key, permKey: `${manifest.id}.${key}`, ...decl })),
+);
+
+test('the shipped keys that reach the operator\'s repositories are granted by the operator alone', () => {
+  assert.deepEqual(
+    SHIPPED.filter((p) => p.grantableBy === 'operator').map((p) => p.permKey),
+    ['builder.approve', 'repos.manage'],
+  );
+  const { access, svc, audit } = fixture(SHIPPED);
+  const manager = { userId: ADMIN, roleIds: [], memberPermissions: PERMISSION_BITS.ManageGuild, isAppOwner: false };
+  assert.equal(access.check(GUILD, permissionRef('access', 'manage'), manager).allowed, true, 'a server manager DOES get to run /access grant');
+  for (const permKey of ['builder.approve', 'repos.manage']) {
+    const out = svc.grant(ask({ permission: userTextForTest(permKey), actorId: ADMIN, user: ALICE }));
+    assert.equal(out.ok ? 'granted' : out.error.kind, 'forbidden', permKey);
+    assert.ok(svc.grant(ask({ permission: userTextForTest(permKey), actorId: OPERATOR, user: ALICE })).ok, `${permKey}: the operator still can`);
+  }
+  assert.deepEqual(audit.entries.map((e) => e.actorId), [OPERATOR, OPERATOR], 'only what happened is recorded as a grant');
+});
+
+test('/access list says who can grant those keys, and marks a grant that does not count', () => {
+  const ignored = { kind: 'user', id: ALICE } as const;
+  const text = viewText(
+    present.overview([{ permKey: 'builder.approve', summary: 's', fallback: 'nobody', subjects: [], ignored: [ignored], operatorOnly: true, orphan: false }]),
+  );
+  assert.ok(text.includes(`user:${ALICE} (ignored)`), text);
+  assert.match(text, /Only the bot owner can grant `builder\.approve`, and only to a user/u);
+});
+
+test('/access list, end to end: a grant a server manager made before the rule is shown as ignored and not as a grant', () => {
+  const db = createTestDb();
+  const clock = manualClock();
+  const logger = silentLogger();
+  const catalog = catalogOf(SHIPPED);
+  const deps = { db, clock, logger, settings: createSettings({ db, clock, logger }), fallbacks: fallbacksFromCatalog(catalog), operatorId: OPERATOR };
+  const BOB = userId('200000000000000003');
+  // Before the upgrade the key was a server manager's to grant.
+  assert.ok(createAccess({ ...deps, operatorGranted: () => false }).grantByKey(GUILD, 'builder.approve', { kind: 'user', id: ALICE }, ADMIN).ok);
+  const access = createAccess({ ...deps, operatorGranted: operatorGrantedFromCatalog(catalog) });
+  assert.ok(access.grantByKey(GUILD, 'builder.approve', { kind: 'user', id: BOB }, OPERATOR).ok);
+
+  const row = new AccessAdminService(access, catalog, fakeAudit()).overview(GUILD).find((r) => r.permKey === 'builder.approve');
+  assert.deepEqual(row?.subjects, [{ kind: 'user', id: BOB }], 'only the operator\'s grant is a grant');
+  assert.deepEqual(row?.ignored, [{ kind: 'user', id: ALICE }]);
+  assert.equal(row?.operatorOnly, true);
+  const text = viewText(present.overview(row === undefined ? [] : [row]));
+  assert.ok(text.includes(`user:${ALICE} (ignored)`), text);
+  assert.ok(!text.includes(`user:${BOB} (ignored)`), text);
+});
+
+test('who may grant a key is resolved FAIL CLOSED: a value the engine does not know is the operator\'s', () => {
+  const key = (permKey: string, grantableBy?: string): CatalogPermission => ({
+    moduleId: 'm', key: permKey, permKey, summary: 's', fallback: 'nobody', ...(grantableBy === undefined ? {} : { grantableBy: grantableBy as 'operator' }),
+  });
+  const operatorOnly = operatorGrantedFromCatalog(catalogOf([key('m.a'), key('m.b', 'server-manager'), key('m.c', 'operator'), key('m.d', 'Operator')]));
+  assert.deepEqual(['m.a', 'm.b', 'm.c', 'm.d'].map(operatorOnly), [false, false, true, true]);
 });
 
 // ---------------------------------------------------------------------------------------
@@ -360,7 +429,8 @@ test('revoke enforces the same rule, so grant and revoke cannot drift apart', ()
 test('every grant and revoke is audited with the actor, the key and the subject', () => {
   const { svc, audit } = fixture();
 
-  assert.ok(svc.grant(ask({ actorId: ADMIN, user: ALICE })).ok);
+  assert.ok(svc.grant(ask({ actorId: OPERATOR, user: ALICE })).ok);
+  // A server manager may still TAKE the key away: revoking only ever removes authority.
   assert.ok(svc.revoke(ask({ actorId: ADMIN, user: ALICE })).ok);
 
   assert.deepEqual(
@@ -368,7 +438,8 @@ test('every grant and revoke is audited with the actor, the key and the subject'
     ['access.grant', 'access.revoke'],
   );
   const [granted, revoked] = audit.entries;
-  assert.equal(granted?.actorId, ADMIN);
+  assert.equal(granted?.actorId, OPERATOR);
+  assert.equal(revoked?.actorId, ADMIN);
   assert.equal(granted?.guildId, GUILD);
   assert.deepEqual(granted?.detail, { permKey: 'builder.approve', subjectKind: 'user', subjectId: ALICE });
   // `changed` is on the revoke row because "revoked" and "there was nothing there" are

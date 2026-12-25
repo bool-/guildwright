@@ -86,18 +86,20 @@ import {
   type CommandSyncStore,
   type DeployableCommand,
 } from '#adapters/discord/client';
+import { attachGuildGate } from '#adapters/discord/guild-gate';
 import { attachRouter } from '#adapters/discord/router';
 import { logPreflightWarnings, readTemplateGateFiles, resolveGithubAuth } from '#adapters/github/index';
 import { createGithubRepoSet } from '#adapters/github/repo-set';
 import { ensureCoreSchema, openSqlite } from '#adapters/sqlite/db';
 import { readMigrationDir, runCoreMigrations, runMigrations } from '#adapters/sqlite/migrate';
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createAuditLog } from '#adapters/system/audit';
 import { systemClock } from '#adapters/system/clock';
 import { createJobSystem } from '#adapters/system/jobs';
 import { createLogger } from '#adapters/system/logger';
 import { createRateGate } from '#adapters/system/ratelimit';
 import { createSettings } from '#adapters/system/settings';
+import { warnIgnoredRows } from '#adapters/system/ignored-rows';
 import { checkZodSingleCopy, enginePackageRoot, readBuildInfo, readRepoManifest } from '#adapters/system/version';
 
 import {
@@ -536,6 +538,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     logger,
     settings,
     fallbacks: fallbacksFromCatalog(catalogPort),
+    operatorId: cfg.discord.ownerId,
+    operatorGranted: operatorGrantedFromCatalog(catalogPort),
   });
   // Persisted in core_ratelimits, so "3 builds per hour" survives a restart. An in-memory
   // counter would make the limit meaningless to anyone who can bounce the process.
@@ -584,10 +588,16 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     // GUILD ROUTING (RFC-001 PR 2.2): a guild's `repo.target` setting, written by `/repo use`.
     // Synchronous - the settings adapter caches per guild - so `resolve` stays safe ahead of a
     // `showModal`.
-    guildMapping: repoTargetReader(settings),
+    // Only a link somebody may still make counts, as with a grant.
+    guildMapping: repoTargetReader(settings, (guildId, linkedBy) => access.userHolds(guildId, 'repos.manage', linkedBy)),
     activity: () => repoActivity,
     // WHICH SERVERS MAY BUILD: the environment's list, or a link the application owner made.
-    builderAccess: builderGuildAccess({ configuredGuildIds: cfg.discord.builderGuildIds, operatorId: cfg.discord.ownerId, settings }),
+    builderAccess: builderGuildAccess({
+      configuredGuildIds: cfg.discord.builderGuildIds,
+      operatorId: cfg.discord.ownerId,
+      settings,
+      allowedGuildIds: cfg.discord.allowedGuildIds,
+    }),
   });
   if (!githubSet.ok) return failBootAll(githubSet.error);
   const github = githubSet.value;
@@ -774,6 +784,8 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
 
   if (report.registry.modules.has('builder') && cfg.discord.builderGuildIds.length === 0) logger.warn(NO_BUILDER_GUILDS_WARNING);
 
+  warnIgnoredRows({ access, settings, repos: github.repos, logger });
+
   // --- (7) jobs: recover BEFORE start ----------------------------------------------------
   jobs.registerJobs(report.registry.jobs);
   const recovered = jobs.recover();
@@ -815,8 +827,12 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     limits: rateGate,
     clientId: cfg.discord.clientId,
     ownerId: cfg.discord.ownerId,
+    allowedGuildIds: cfg.discord.allowedGuildIds,
     enqueueJob: (moduleId, job) => jobPortFor(moduleId).enqueue(job),
   });
+
+  // Attached BEFORE login: `ClientReady` can fire while the rest of this function is awaiting.
+  attachGuildGate(client, { allowed: cfg.discord.allowedGuildIds, logger });
 
   const loggedIn = await login(client, cfg.discord.token);
   if (!loggedIn.ok) {

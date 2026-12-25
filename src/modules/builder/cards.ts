@@ -191,13 +191,18 @@ export function approvalCard(input: {
   readonly requesterId: string;
   readonly issueNumber: number;
   readonly issueUrl: HttpsUrl | null;
+  /** `owner/repo` it builds in, when the bot has several to choose from (`cardRepository`). */
+  readonly repository: string | null;
   readonly retryCount: number;
   /** Present when this approval is for a `/request revise` of an open pull request. */
   readonly revision?: { readonly number: number; readonly prUrl: HttpsUrl | null };
   /** Who pays, when it is not simply the requester. See `Funding`. */
   readonly funding?: Funding;
-  /** Why a retried request is back on a card: it expired unapproved, or it failed and needs paying for again. */
-  readonly retryReason?: 'expired' | 'failed';
+  /**
+   * Why it is back on a card: it expired unapproved, it failed and was retried, or the person who
+   * approved it may no longer approve builds (`approval-void`).
+   */
+  readonly retryReason?: RetryReason;
 }): View {
   const revision = input.revision;
   const funding = input.funding;
@@ -213,6 +218,7 @@ export function approvalCard(input: {
       // `allowed_mentions: { parse: [] }` means it can never ping.
       { kind: 'field', name: 'Asked by', md: mdMention('user', input.requesterId) },
       { kind: 'field', name: 'Issue', md: issueRef(input.issueNumber, input.issueUrl) },
+      ...(input.repository === null ? [] : [{ kind: 'field' as const, name: 'Repository', md: mdInlineCode(input.repository) }]),
       { kind: 'field', name: 'Model', md: sanitizeStored(buildModelLabel(input.model)) },
       ...(revision === undefined
         ? []
@@ -222,17 +228,7 @@ export function approvalCard(input: {
               md: md`This asks the agent to change the pull request it already opened. It is a new build, and the revision is written into the GitHub issue as its own section.`,
             },
           ]),
-      ...(revision !== undefined || input.retryCount === 0
-        ? []
-        : [
-            {
-              kind: 'text' as const,
-              md:
-                input.retryReason === 'failed'
-                  ? md`The last build failed and this was put back by ${mdInlineCode('/request retry')} so somebody can pay for another one.`
-                  : md`This request expired without a decision and was put back by ${mdInlineCode('/request retry')}. Nothing has been built and nothing has been charged.`,
-            },
-          ]),
+      ...retryNodes(input.retryReason ?? 'expired', input.retryCount, revision !== undefined, funding),
       ...fundingNodes(funding),
       { kind: 'text', md: md`An approver must approve this before anything is built.` },
       {
@@ -246,6 +242,28 @@ export function approvalCard(input: {
       },
     ],
   };
+}
+
+export type RetryReason = 'expired' | 'failed' | 'approval-void';
+
+/** Why this request is back in front of an approver; nothing on a first card or a redraw. */
+function retryNodes(reason: RetryReason, retryCount: number, isRevision: boolean, funding: Funding | undefined): readonly ViewNode[] {
+  if (reason === 'approval-void') {
+    return [{ kind: 'text', md: md`This was approved before, but that approver may no longer approve builds here, so it needs a new approval.` }];
+  }
+  if (isRevision || retryCount === 0) return [];
+  if (reason === 'expired') {
+    return [{ kind: 'text', md: md`This request expired without a decision and was put back by ${mdInlineCode('/request retry')}. Nothing has been built and nothing has been charged.` }];
+  }
+  return [
+    {
+      kind: 'text',
+      md:
+        funding === undefined
+          ? md`The last build failed. ${mdInlineCode('/request retry')} put it back here because running it again is a new build, and that needs an approver.`
+          : md`The last build failed and this was put back by ${mdInlineCode('/request retry')} so somebody can pay for another one.`,
+    },
+  ];
 }
 
 /**
@@ -1131,7 +1149,7 @@ export function concurrencyError(active: ActiveCounts, approvalTtlMs: number): A
  * on the way out (`sanitizeStored` is idempotent on what `recordCard` stored), and the nonce is
  * the one the same statement just wrote, so the card drawn before the change is inert.
  */
-export function approvalCardForRow(row: BuildRow, nonce: CardNonce): View | null {
+export function approvalCardForRow(row: BuildRow, nonce: CardNonce, repository: string | null, retryReason?: RetryReason): View | null {
   if (row.issueNumber === null) return null;
   const kind = (REQUEST_KINDS as readonly string[]).includes(row.cardKind ?? '') ? (row.cardKind as RequestKind) : null;
   return approvalCard({
@@ -1145,8 +1163,10 @@ export function approvalCardForRow(row: BuildRow, nonce: CardNonce): View | null
     requesterId: row.requesterId,
     issueNumber: row.issueNumber,
     issueUrl: storedUrl(row.issueUrl),
-    // The "put back by retry" sentence is for the moment of re-arming; a redraw does not repeat it.
-    retryCount: 0,
+    repository,
+    // The "put back" sentence is for the moment of re-arming; a redraw does not repeat it.
+    retryCount: retryReason === undefined ? 0 : row.retryCount,
+    ...(retryReason === undefined ? {} : { retryReason }),
     ...(row.revisionCount > 0 ? { revision: { number: row.revisionCount, prUrl: storedUrl(row.prUrl) } } : {}),
     ...fundingOf(row),
   });

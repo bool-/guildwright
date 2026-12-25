@@ -36,11 +36,12 @@ import { errors } from '#core/errors';
 import { isJsonObject } from '#core/json';
 import type { Result } from '#core/result';
 import { Err, Ok } from '#core/result';
-import type { BuildsPort, IssuesPort, RepoRef, RepoScoped, ReposPort } from '#core/ports';
+import type { AccessPort, BuildsPort, IssuesPort, RepoRef, RepoScoped, ReposPort } from '#core/ports';
 import { DEFAULT_REPO_KEY, repoFullName } from '#core/ports';
 import { builderGuildNotAllowedError } from '#core/ports/repos';
-import { toGuildId } from '#core/ids';
+import { toGuildId, toUserId } from '#core/ids';
 import type { GuildId } from '#core/ids';
+import type { PermissionRef } from '#core/policy';
 import type { BuildState } from '#modules/builder/rows';
 
 // ---------------------------------------------------------------------------------------
@@ -93,6 +94,15 @@ export function staleRepositoryLinkError(key: string): AppError {
   );
 }
 
+/** The refusal for a guild whose link was made by somebody who may not choose its repository. */
+export function ignoredRepositoryLinkError(key: string): AppError {
+  return errors.config(
+    'repos.ignored_link',
+    `This server's link to the repository ${key} was not made by somebody who may choose it, so nothing can be built from it.`,
+    'Ask the bot operator to run /repo use in this server.',
+  );
+}
+
 /**
  * The refusal for a REQUEST whose persisted repository is no longer configured (RFC-001 7.3:
  * "retry ... refuses if the row's repo is no longer configured"). Every later step of such a
@@ -112,14 +122,36 @@ export function requestRepositoryGoneError(key: string): AppError {
  * or dispatches a build - and once more by the dispatch pass itself, so a path that forgot to ask
  * still cannot spend. `null` when it may.
  *
+ * AN IGNORED LINK REFUSES TOO, whatever repository the request is in: a request filed through that
+ * link sits in the repository somebody who may not choose one chose, so nothing more is built for
+ * this server until the operator has said where it builds.
+ *
  * NOT asked by reject, cancel, withdraw, expiry or the poll of a run already dispatched: those end
  * or report work, and a server taken off the list must still be able to clean up after itself.
  *
  * Takes the id as text because a row stores it as text; one that is not an id is refused.
  */
-export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess'> }, guildId: string): AppError | null {
+export function builderGuildRefusal(ports: { readonly repos: Pick<ReposPort, 'builderAccess' | 'target'> }, guildId: string): AppError | null {
   const id = toGuildId(guildId);
-  return id.ok && ports.repos.builderAccess(id.value).allowed ? null : builderGuildNotAllowedError(guildId);
+  if (!id.ok || !ports.repos.builderAccess(id.value).allowed) return builderGuildNotAllowedError(guildId);
+  const target = ports.repos.target(id.value);
+  return target.kind === 'ignored' ? ignoredRepositoryLinkError(target.key) : null;
+}
+
+/**
+ * MAY THE PERSON WHO APPROVED THIS ROW STILL APPROVE IT? Asked of the access port just before a
+ * build is paid for, because the click is not the last word: the operator can revoke the grant
+ * while the build waits for the daily cap, and an upgrade can stop counting grants a server manager
+ * made. `false` when no approver is recorded - an approval nobody can be named for is not one.
+ *
+ * NO ROLES AND NO SERVER PERMISSIONS are passed, because a job has no interaction to read them
+ * from. Neither can grant `builder.approve`: it is `grantableBy: 'operator'`, which means users only,
+ * and its fallback is `nobody`.
+ */
+export function approverStillHolds(access: AccessPort, approve: PermissionRef, guildId: string, approverId: string | null): boolean {
+  const guild = toGuildId(guildId);
+  const user = toUserId(approverId ?? '');
+  return guild.ok && user.ok && access.check(guild.value, approve, { userId: user.value, roleIds: [], memberPermissions: 0n, isAppOwner: false }).allowed;
 }
 
 /** `.at()` on both ports, for one ref. */
@@ -144,6 +176,8 @@ export function githubForGuild<I, B>(ports: GithubScopes<I, B>, guildId: GuildId
       return scopeTo(ports, target.repo);
     case 'stale':
       return Err(staleRepositoryLinkError(target.key));
+    case 'ignored':
+      return Err(ignoredRepositoryLinkError(target.key));
     case 'none':
       return Err(noBuildRepositoryError());
     default: {
@@ -174,6 +208,15 @@ export function githubForRow<I, B>(ports: GithubScopes<I, B>, row: { readonly re
 export function repositoryLabel(ports: { readonly repos: Pick<ReposPort, 'byKey'> }, key: string): string {
   const repo = ports.repos.byKey(key);
   return repo === null ? key : repoFullName(repo);
+}
+
+/**
+ * The repository line of an approval card, or null when the bot has only one and it says nothing.
+ * The approver is told, because the row keeps the repository it was filed in: after a re-link that
+ * is not the one the server builds in now.
+ */
+export function cardRepository(ports: { readonly repos: Pick<ReposPort, 'byKey' | 'all'> }, key: string): string | null {
+  return ports.repos.all().length > 1 ? repositoryLabel(ports, key) : null;
 }
 
 // ---------------------------------------------------------------------------------------

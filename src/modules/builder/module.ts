@@ -79,6 +79,7 @@ import {
   type BuildReadiness,
   type PrRef,
   type RepoRef,
+  type RunRef,
 } from '#core/ports';
 import type { SurfaceRef, View } from '#core/view';
 
@@ -139,7 +140,9 @@ import { KIND_OPTIONS, REQUEST_KINDS, kindIssueLabel } from '#modules/builder/ki
 import { canPay, ownCredentialsRequiredError, resolveBuildPayer, sponsorCredentialsGoneError } from '#modules/builder/payer';
 import {
   repositoryLabel,
+  approverStillHolds,
   builderGuildRefusal,
+  cardRepository,
   githubForGuild,
   githubForRow,
   planRepoKeyAdoption,
@@ -203,7 +206,8 @@ const BuildPayload = z.object({
   requestId: z.string(),
   issueNumber: z.number().int().positive(),
   // Who clicked Approve, so the job can keep "Approved by" when it re-draws the card with the
-  // run link. Optional: a job enqueued by the previous deploy, or by `/request retry`, has none.
+  // run link. The row's `approver_id` is the record; this also covers a row approved before that
+  // column existed. Optional: a job enqueued by `/request retry` or `reconcile()` has none.
   approverId: z.string().regex(/^\d{17,20}$/u).optional(),
 });
 
@@ -233,12 +237,38 @@ function noApprovalIdError(): AppError {
   return errors.conflict('no_approval_id', 'This request has no recorded approval, so it was not built.', 'Run /request retry.');
 }
 
+/** The approver lost the right between the approval and the spend, and the row could not be re-armed. */
+function approvalVoidError(): AppError {
+  return errors.conflict(
+    'approval_void',
+    'Whoever approved this request may no longer approve builds in this server, so it was not built.',
+    'Run /request retry to put it in front of an approver again.',
+    'approval_void',
+  );
+}
+
 /**
  * How far before the first dispatch attempt the bot looks for an earlier run of the same
  * approval when the workflow reports a replay. Covers clock skew between this host and GitHub;
  * the run it is looking for cannot predate the attempt that created it by more than that.
  */
 const REPLAY_ADOPT_SLACK_MS = 300_000;
+
+/**
+ * How long a dispatched run may take to appear in GitHub's run list. Until then "no such run" is
+ * not yet an answer, and ending the approval on it could leave a paid build nobody follows.
+ */
+const RUN_LISTED_WITHIN_MS = 120_000;
+
+/**
+ * THE RUN AN APPROVAL ALREADY STARTED, by the approval id in its name, from the FIRST attempt on
+ * (attempts can be hours apart). `null` when there is none, or when the row holds no usable id.
+ */
+async function findRunOfApproval(builds: Pick<BuildsPort, 'findRunByName'>, row: BuildRow, excludeRunId?: number): Promise<Result<RunRef | null, AppError>> {
+  const approvalId = toApprovalId(row.approvalId ?? '');
+  if (!approvalId.ok) return Ok(null);
+  return builds.findRunByName(actionsToken.uuid(approvalId.value), (row.firstDispatchAt ?? row.createdAt) - REPLAY_ADOPT_SLACK_MS, excludeRunId);
+}
 
 // ---------------------------------------------------------------------------------------
 // How long to wait before the next attempt
@@ -682,9 +712,11 @@ export default defineModule({
   }),
   permissions: {
     // SC-8: two separate keys with separate allow-lists. `approve` spends money, so its
-    // fallback is `nobody` - it must be granted, never inherited.
+    // fallback is `nobody` - it must be granted, never inherited. And only the OPERATOR grants
+    // it: it runs an agent in their repository, so a server manager must not be able to approve
+    // from a second account of theirs.
     request: { summary: 'Open a build request', fallback: 'everyone' },
-    approve: { summary: 'Approve a build request (spends CI credits)', fallback: 'nobody' },
+    approve: { summary: 'Approve a build request (spends CI credits)', fallback: 'nobody', grantableBy: 'operator' },
   },
   publishes: {
     'builder.request_approved': z.object({ requestId: z.string(), issueNumber: z.number(), approverId: z.string() }),
@@ -865,6 +897,7 @@ export default defineModule({
           approvalTtlMs: cfg.approvalTtlMs,
           buildDeadlineMs: cfg.buildDeadlineMs,
           requireOwnCredentials: cfg.requireOwnCredentials,
+          allowSelfApproval: cfg.allowSelfApproval,
           maxRevisions: cfg.maxRevisions,
           issueFieldMaxLength: cfg.issueFieldMaxLength,
           requestExcerptLength: cfg.requestExcerptLength,
@@ -1056,6 +1089,7 @@ export default defineModule({
                 requesterId: sub.actor.userId,
                 issueNumber: issue.value.number,
                 issueUrl: issue.value.url,
+                repository: cardRepository(ctx.ports, gh.repo.key),
                 retryCount: 0,
                 ...(needsSponsor ? { funding: { kind: 'needs-sponsor' as const } } : {}),
               }),
@@ -1197,7 +1231,7 @@ export default defineModule({
                       detail: { requestId: id.value, issueNumber: row.issueNumber, sponsorId: row.sponsorId, reason: 'credentials_gone' },
                     });
                     const redrawn = repo.get(id.value);
-                    const card = redrawn === undefined ? null : approvalCardForRow(redrawn, released);
+                    const card = redrawn === undefined ? null : approvalCardForRow(redrawn, released, cardRepository(ctx.ports, redrawn.repoKey));
                     if (card !== null) return { kind: 'view', view: card };
                   }
                   return {
@@ -1214,7 +1248,7 @@ export default defineModule({
                   const offered = newCardNonce();
                   if (repo.markNeedsSponsor({ id: id.value, expectVersion: row.version, nonce: offered, at: click.at })) {
                     const redrawn = repo.get(id.value);
-                    const card = redrawn === undefined ? null : approvalCardForRow(redrawn, offered);
+                    const card = redrawn === undefined ? null : approvalCardForRow(redrawn, offered, cardRepository(ctx.ports, redrawn.repoKey));
                     if (card !== null) return { kind: 'view', view: card };
                   }
                 }
@@ -1251,6 +1285,7 @@ export default defineModule({
               at: click.at,
               maxConcurrentPerRepo: cfg.maxConcurrentPerRepo,
               approvalId,
+              approverId: click.actor.userId,
             });
             if (claimed === 'repo-full') {
               return {
@@ -1297,7 +1332,7 @@ export default defineModule({
                 deadlineAtMs: click.at + cfg.buildDeadlineMs,
                 // The row's own retry counter, so a re-armed request's poller cannot be dropped
                 // as a duplicate of the dead job it replaces. See `buildDedupeKey`.
-                dedupeKey: buildDedupeKey(id.value, row.retryCount, row.revisionCount),
+                dedupeKey: buildDedupeKey(id.value, row.retryCount, row.revisionCount, row.approvalVoids),
               },
             };
           },
@@ -1349,7 +1384,7 @@ export default defineModule({
                 detail: { requestId: id.value, issueNumber: row.issueNumber, requesterId: row.requesterId },
               });
               const after = repo.get(id.value);
-              const card = after === undefined ? null : approvalCardForRow(after, nonce);
+              const card = after === undefined ? null : approvalCardForRow(after, nonce, cardRepository(ctx.ports, after.repoKey));
               return card === null ? { kind: 'silent' } : { kind: 'view', view: card };
             }
             // After withdraw, which stays possible whatever the allow-list says.
@@ -1383,7 +1418,7 @@ export default defineModule({
               detail: { requestId: id.value, issueNumber: row.issueNumber, requesterId: row.requesterId, sponsorId: actor, repo: repositoryLabel(ctx.ports, row.repoKey) },
             });
             const after = repo.get(id.value);
-            const card = after === undefined ? null : approvalCardForRow(after, nonce);
+            const card = after === undefined ? null : approvalCardForRow(after, nonce, cardRepository(ctx.ports, after.repoKey));
             return card === null ? { kind: 'silent' } : { kind: 'view', view: card };
           },
         },
@@ -1503,7 +1538,7 @@ export default defineModule({
                 issueUrl: storedUrl(row.issueUrl),
                 runUrl,
                 title: row.title,
-                approverId: p.value.approverId,
+                approverId: row.approverId ?? p.value.approverId,
                 ...(progress === undefined ? {} : { progress }),
                 ...(prUrl === undefined ? {} : { prUrl }),
                 ...(row.revisionCount > 0 ? { revision: row.revisionCount } : {}),
@@ -1574,6 +1609,24 @@ export default defineModule({
               return { kind: 'done' };
             }
 
+            // BACK ON AN APPROVAL CARD: an earlier pass of this job found the approval void, and died
+            // before the runner heard it was done. The next approval queues its own job, so this one
+            // must not touch the row. If the card was never recorded either, post it now, or the
+            // request would wait two days with nothing to click.
+            const showVoidCard = async (waiting: BuildRow): Promise<boolean> => {
+              const nonce = toCardNonce(waiting.nonce);
+              const card = nonce.ok ? approvalCardForRow(waiting, nonce.value, cardRepository(jctx.ports, waiting.repoKey), 'approval-void') : null;
+              if (card === null) return false;
+              // Posted with a ping, not edited in: the requester is the one who will chase an approver.
+              const moved = await deliverOutcome(jctx.ports.discord, surface.value, { ...card, ...pingRequester(waiting.requesterId) });
+              if (moved.messageId !== surface.value.messageId) repo.recordSurface(waiting.id, moved, jctx.ports.clock.now());
+              return true;
+            };
+            if (row.state === 'awaiting_approval') {
+              if (row.approvalVoids > 0 && surfaceOf(row)?.messageId === surface.value.messageId) await showVoidCard(row);
+              return { kind: 'done' };
+            }
+
             // WHICH REPOSITORY THIS REQUEST LIVES IN, once per pass (RFC-001 7.4). Not
             // retryable: the set is static config, so a row whose repository is gone stays gone
             // until an operator changes it and restarts. Finished `failed` first, exactly like the
@@ -1589,12 +1642,44 @@ export default defineModule({
             // First pass: dispatch. `dispatch` returns a union, so the 204/blind case cannot be
             // forgotten - the caller MUST write the run-name fallback.
             if (row.runId === null) {
+              /**
+               * HAS THIS APPROVAL ALREADY STARTED A BUILD? Asked before the approval is given up on,
+               * when a dispatch was attempted and its run never found. That build is paid for:
+               * abandoning it would orphan it, and the next approval would pay for a second one. So
+               * it is followed to its end, like any run already under way. `null`: there is none.
+               */
+              const followStartedRun = async (): Promise<JobOutcome | null> => {
+                const started = await findRunOfApproval(gh.builds, row);
+                if (!started.ok) return retryAfter(started.error, cfg.pollIntervalMs, 'looking for the run this approval already started');
+                const now = jctx.ports.clock.now();
+                const fresh = repo.get(p.value.id);
+                if (fresh === undefined || fresh.state !== 'dispatching' || fresh.approvalId !== row.approvalId) return { kind: 'done' };
+                if (started.value === null) {
+                  return now - (row.approvalIssuedAt ?? 0) < RUN_LISTED_WITHIN_MS
+                    ? { kind: 'retry', afterMs: cfg.pollIntervalMs, why: 'dispatched; waiting for the run to be listed' }
+                    : null;
+                }
+                repo.recordRun(p.value.id, started.value.runId, started.value.runUrl, now);
+                jctx.logger.warn('following the run a withdrawn approval had already started', { requestId: p.value.id, runId: started.value.runId });
+                jctx.ports.audit.record({
+                  action: 'builder.run_adopted',
+                  actorId: SYSTEM_ACTOR,
+                  guildId: row.guildId,
+                  detail: { requestId: p.value.id, issueNumber: p.value.issueNumber, adoptedRunId: started.value.runId, approvalId: row.approvalId },
+                });
+                const startedUrl = storedUrl(started.value.runUrl);
+                if (startedUrl !== null) await showRunLink(startedUrl);
+                return { kind: 'retry', afterMs: cfg.pollIntervalMs, why: 'following the run already started' };
+              };
+
               // THE LAST CHECK BEFORE ANYTHING IS SPENT, whatever path approved this row: one
-              // approved before the operator took the server off the list, or before the list
-              // existed, stops here. Terminal, like the refusals below; a run already dispatched
+              // approved before the operator took the server off the list, before the list existed, or
+              // through a `/repo use` link that no longer counts, stops here. Terminal, like the refusals below; a run already dispatched
               // is past this branch and is still polled to its end.
               const refused = builderGuildRefusal(jctx.ports, row.guildId);
               if (refused !== null) {
+                const started = row.dispatchAttempts > 0 ? await followStartedRun() : null;
+                if (started !== null) return started;
                 repo.finish(p.value.id, 'failed', jctx.ports.clock.now());
                 return { kind: 'failed', error: refused };
               }
@@ -1616,6 +1701,48 @@ export default defineModule({
               if (!approvalId.ok) {
                 repo.finish(p.value.id, 'failed', jctx.ports.clock.now());
                 return { kind: 'failed', error: approvalId.error };
+              }
+              // THE APPROVER MUST STILL BE ONE. Otherwise the request goes back to waiting for an
+              // approval, on a new card, and this job ends.
+              const approverId = row.approverId ?? p.value.approverId;
+              if (!approverStillHolds(ctx.ports.access, ctx.perms.approve, row.guildId, approverId)) {
+                const started = row.dispatchAttempts > 0 ? await followStartedRun() : null;
+                if (started !== null) return started;
+                const at = jctx.ports.clock.now();
+                const nonce = newCardNonce();
+                // Finish, then the same guarded re-arm `/request retry` uses, counted as a void and not
+                // as one of the requester's retries. No `await` between the
+                // two, so nobody sees the `failed` in the middle; it is what remains if the server's
+                // slots are somehow full, and then `/request retry` is the way back.
+                repo.finish(p.value.id, 'failed', at);
+                const ended = repo.get(p.value.id);
+                const rearmed =
+                  ended !== undefined &&
+                  repo.reopenForApproval({
+                    id: ended.id,
+                    expectVersion: ended.version,
+                    guildId: ended.guildId,
+                    at,
+                    maxConcurrent: cfg.maxConcurrentPerGuild,
+                    nonce,
+                    // A sponsored build needs its sponsor's click again, as on every re-arm.
+                    needsSponsor: row.needsSponsor !== 0,
+                    voided: true,
+                  }) === 'claimed';
+                jctx.logger.warn('not dispatched: the approver may no longer approve builds in this server', {
+                  requestId: p.value.id,
+                  guildId: row.guildId,
+                  approverId,
+                });
+                jctx.ports.audit.record({
+                  action: 'builder.approval_void',
+                  actorId: SYSTEM_ACTOR,
+                  guildId: row.guildId,
+                  detail: { requestId: p.value.id, issueNumber: p.value.issueNumber, approverId, approvalId: row.approvalId, rearmed },
+                });
+                const waiting = rearmed ? repo.get(p.value.id) : undefined;
+                const shown = waiting !== undefined && (await showVoidCard(waiting));
+                return shown ? { kind: 'done' } : { kind: 'failed', error: approvalVoidError() };
               }
               // ARE THE GATES STILL THE ENGINE'S? (RFC-001 5.4.) The workflow, the approval
               // verifier and the agent's deny list are read at the commit this dispatch would run
@@ -1872,27 +1999,23 @@ export default defineModule({
                 // nothing means the earlier run was not ours - the hostile-replay case - and
                 // `classifyEnding` draws the refusal.
                 if (report.value?.failedStep === 'approval_replayed' && row.approvalId !== null) {
-                  const earlierId = toApprovalId(row.approvalId);
-                  if (earlierId.ok) {
-                    const since = (row.firstDispatchAt ?? row.createdAt) - REPLAY_ADOPT_SLACK_MS;
-                    const earlier = await gh.builds.findRunByName(actionsToken.uuid(earlierId.value), since, row.runId);
-                    if (!earlier.ok) return retryAfter(earlier.error, cfg.pollIntervalMs, 'looking for the run this approval already started');
-                    if (earlier.value !== null) {
-                      const adoptedAt = jctx.ports.clock.now();
-                      repo.adoptRun(p.value.id, earlier.value.runId, earlier.value.runUrl, adoptedAt);
-                      jctx.logger.warn('adopted the earlier run of a replayed approval', {
-                        requestId: p.value.id,
-                        refusedRunId: row.runId,
-                        adoptedRunId: earlier.value.runId,
-                      });
-                      jctx.ports.audit.record({
-                        action: 'builder.run_adopted',
-                        actorId: row.requesterId,
-                        guildId: row.guildId,
-                        detail: { requestId: p.value.id, issueNumber: p.value.issueNumber, refusedRunId: row.runId, adoptedRunId: earlier.value.runId, approvalId: earlierId.value },
-                      });
-                      return { kind: 'retry', afterMs: cfg.pollIntervalMs, why: 'adopted the earlier run of this approval; polling' };
-                    }
+                  const earlier = await findRunOfApproval(gh.builds, row, row.runId);
+                  if (!earlier.ok) return retryAfter(earlier.error, cfg.pollIntervalMs, 'looking for the run this approval already started');
+                  if (earlier.value !== null) {
+                    const adoptedAt = jctx.ports.clock.now();
+                    repo.adoptRun(p.value.id, earlier.value.runId, earlier.value.runUrl, adoptedAt);
+                    jctx.logger.warn('adopted the earlier run of a replayed approval', {
+                      requestId: p.value.id,
+                      refusedRunId: row.runId,
+                      adoptedRunId: earlier.value.runId,
+                    });
+                    jctx.ports.audit.record({
+                      action: 'builder.run_adopted',
+                      actorId: row.requesterId,
+                      guildId: row.guildId,
+                      detail: { requestId: p.value.id, issueNumber: p.value.issueNumber, refusedRunId: row.runId, adoptedRunId: earlier.value.runId, approvalId: row.approvalId },
+                    });
+                    return { kind: 'retry', afterMs: cfg.pollIntervalMs, why: 'adopted the earlier run of this approval; polling' };
                   }
                 }
 
@@ -2290,7 +2413,7 @@ export default defineModule({
             // RECOMPUTED FROM THE ROW, not hardcoded as `build-<id>`. A retried request's live
             // poller runs under `build-<id>-r<n>`, so the old literal would have enqueued a
             // SECOND poller for the same build instead of finding the existing one.
-            dedupeKey: buildDedupeKey(row.id, row.retryCount, row.revisionCount),
+            dedupeKey: buildDedupeKey(row.id, row.retryCount, row.revisionCount, row.approvalVoids),
           });
           // `created: false` means a poller already exists - the normal case, not an error.
           if (r.ok && r.value.created) {
@@ -2695,6 +2818,7 @@ function previewRow(state: BuildRow['state'], issueNumber: number): BuildRow {
     dispatchAttempts: 1,
     retryCount: 0,
     revisionCount: 0,
+    approvalVoids: 0,
     sponsorId: null,
     needsSponsor: 0,
     cardExcerpt: null,
@@ -2704,6 +2828,7 @@ function previewRow(state: BuildRow['state'], issueNumber: number): BuildRow {
     model: null,
     succeededAt: null,
     approvalId: null,
+    approverId: null,
     approvalIssuedAt: null,
     firstDispatchAt: null,
     surfaceJson: null,
@@ -2734,6 +2859,7 @@ function previewCards(): Readonly<Record<string, View>> {
       requesterId: PREVIEW_USER,
       issueNumber: 42,
       issueUrl: issue,
+      repository: null,
       retryCount: 0,
     }),
     revisionApproval: approvalCard({
@@ -2747,6 +2873,7 @@ function previewCards(): Readonly<Record<string, View>> {
       requesterId: PREVIEW_USER,
       issueNumber: 42,
       issueUrl: issue,
+      repository: null,
       retryCount: 0,
       revision: { number: 1, prUrl: pr },
     }),
@@ -2761,6 +2888,7 @@ function previewCards(): Readonly<Record<string, View>> {
       requesterId: PREVIEW_USER,
       issueNumber: 42,
       issueUrl: issue,
+      repository: null,
       retryCount: 0,
       funding: { kind: 'needs-sponsor' },
     }),
@@ -2775,6 +2903,7 @@ function previewCards(): Readonly<Record<string, View>> {
       requesterId: PREVIEW_USER,
       issueNumber: 42,
       issueUrl: issue,
+      repository: null,
       retryCount: 0,
       funding: { kind: 'sponsored', sponsorId: PREVIEW_USER },
     }),

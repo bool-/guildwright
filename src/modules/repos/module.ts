@@ -29,9 +29,10 @@ export default defineModule({
     /**
      * `nobody`, NOT `guild-admin` (RFC-001 7.2, "Resolved"): which trust domain a server's
      * requests land in is the operator's decision. The application owner passes as layer L0;
-     * anybody else needs an explicit `/access grant repos.manage`.
+     * anybody else needs an explicit `/access grant repos.manage`, which only the owner can make -
+     * a server manager could otherwise point their server at another of the operator's repositories.
      */
-    manage: { summary: 'Link this server to one of the bot\'s repositories, or remove the link', fallback: 'nobody' },
+    manage: { summary: 'Link this server to one of the bot\'s repositories, or remove the link', fallback: 'nobody', grantableBy: 'operator' },
     /** A server's own admins may see where its requests go. */
     view: { summary: 'See which repository this server builds in', fallback: 'guild-admin' },
   },
@@ -55,6 +56,7 @@ export default defineModule({
         }),
         unlinked: present.overview({ target: { kind: 'none' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: 'a', isDefault: false }, { key: 'b', isDefault: false }] }),
         stale: present.overview({ target: { kind: 'stale', key: 'gone' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: MAIN.key, isDefault: true }] }),
+        ignored: present.overview({ target: { kind: 'ignored', key: EVENTS.key, linkedBy: '100000000000000002' }, activity: [], guildInFlight: 0, buildsOffIn: null, configured: [{ key: MAIN.key, isDefault: true }] }),
         used: present.used({ repo: EVENTS, from: null, changed: true, buildsOffIn: null }),
         unchanged: present.used({ repo: EVENTS, from: EVENTS.key, changed: false, buildsOffIn: null }),
         cleared: present.cleared({ from: EVENTS.key, changed: true, fallback: MAIN, buildsOffIn: null }),

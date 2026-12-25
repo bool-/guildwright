@@ -81,7 +81,7 @@ import {
   type Router,
   type RouterIO,
 } from '#adapters/discord/router';
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createSettings } from '#adapters/system/settings';
 import { createTestDb } from '#adapters/system/testdb';
 import { silentLogger } from '#adapters/system/logger';
@@ -883,6 +883,8 @@ function harness(parts: {
   readonly intents?: number;
   /** Make the job runner refuse every enqueue, the way a full queue or a bad payload does. */
   readonly enqueueError?: AppError;
+  /** `DISCORD_ALLOWED_GUILD_IDS`. Omitted is unset: every server is routed. */
+  readonly allowedGuildIds?: readonly string[];
 }): Harness {
   const emitter = new EventEmitter();
   const client = Object.assign(emitter, {
@@ -906,6 +908,7 @@ function harness(parts: {
     limits: gate,
     clientId: CLIENT_ID,
     ownerId: OWNER_ID,
+    allowedGuildIds: parts.allowedGuildIds ?? null,
     enqueueJob: (moduleId, job) => {
       if (parts.enqueueError !== undefined) return Err(parts.enqueueError);
       enqueued.push({ moduleId, job });
@@ -1034,6 +1037,53 @@ test('a modal dropdown is read through choice(), re-validated against the allow-
   }
 
   deepStrictEqual(seen, ['ok:fix', 'err:validation', 'ok:undefined']);
+});
+
+test('A SERVER NOT IN DISCORD_ALLOWED_GUILD_IDS gets no answer to anything: no handler, no guard, no reply', async () => {
+  const clock = fakeClock(START);
+  const trace = tracer(clock);
+  const reached: string[] = [];
+  const run = (what: string) => async () => {
+    reached.push(what);
+    return viewOutcome(what);
+  };
+  const suggest = async (): Promise<readonly AutocompleteChoice[]> => {
+    reached.push('autocomplete');
+    return [];
+  };
+  const registry = registryOf({
+    commands: [['demo ping', { moduleId: 'demo', spec: { ...demoCommand({ name: 'demo ping', ack: 'instant', handle: run('command') }), autocomplete: suggest } }]],
+    actions: [['demo:approve', { moduleId: 'demo', spec: demoAction({ name: 'approve', ack: 'defer', handle: run('button') }) }]],
+    selects: [['demo:approve', { moduleId: 'demo', spec: demoSelect({ name: 'approve', handle: run('select') }) }]],
+    forms: [['demo:brief', { moduleId: 'demo', spec: demoForm({ name: 'brief', fields: ['title'], handle: run('form') }) }]],
+    hooks: [['$demo', { moduleId: 'demo', spec: demoHook({ prefix: '$demo', handle: run('hook') }) }]],
+  });
+  const at = clock.now();
+  const everyKind = (): readonly Record<string, unknown>[] => [
+    commandInteraction(trace, { name: 'demo ping', createdTimestamp: at }),
+    componentInteraction(trace, 'button', { customId: cardId('approve'), createdTimestamp: at }),
+    componentInteraction(trace, 'select', { customId: cardId('approve'), createdTimestamp: at, values: ['a'] }),
+    modalInteraction(trace, { customId: cardId('brief'), createdTimestamp: at, values: { title: 't' } }),
+    autocompleteInteraction({ name: 'demo ping', option: 'x', partial: '' }),
+  ];
+
+  const refused = harness({ registry, clock, allowedGuildIds: ['200000000000000099'] });
+  for (const i of everyKind()) refused.deliver(i);
+  refused.message(gatewayMessage({ content: '$demo hello' }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  deepStrictEqual(reached, []);
+  deepStrictEqual(trace.names(), [], 'Discord was sent nothing');
+  strictEqual(refused.audit.entries.length, 0);
+  const warned = refused.logger.lines.filter((l) => l.msg.includes('DISCORD_ALLOWED_GUILD_IDS'));
+  strictEqual(warned.length, 1, 'said once for the server, not once per interaction');
+  refused.router.detach();
+
+  // The same six, once the server is listed: the refusal above was the list.
+  const served = harness({ registry, clock, allowedGuildIds: [GUILD_ID] });
+  for (const i of everyKind()) served.deliver(i);
+  served.message(gatewayMessage({ content: '$demo hello' }));
+  await until(() => reached.length >= 6, 'every kind to be handled');
+  deepStrictEqual([...reached].sort(), ['autocomplete', 'button', 'command', 'form', 'hook', 'select']);
 });
 
 test('an interaction kind outside the module contract is ignored, not thrown', async () => {
@@ -2098,7 +2148,7 @@ test('/repo use by a server admin WITHOUT the grant is denied before the handler
   ]);
   ok(set.ok);
   if (!set.ok) return;
-  const repos = createReposPort(set.value, repoTargetReader(settings));
+  const repos = createReposPort(set.value, repoTargetReader(settings, (_g, by) => by === OWNER_ID));
   const moduleAudit = fakeAudit();
   const installed = reposModule.install({ ports: { settings, audit: moduleAudit, repos }, rawConfig: {}, bus: createEventBus(() => undefined), logger: fakeRecordingLogger() });
   ok(installed.ok);
@@ -2111,15 +2161,17 @@ test('/repo use by a server admin WITHOUT the grant is denied before the handler
     moduleId: 'repos',
     key,
     permKey: `repos.${key}`,
-    summary: decl.summary,
-    fallback: decl.fallback,
+    ...decl,
   }));
+  const catalog = { modules: () => [], commands: () => [], permissions: () => declared, health: async () => [] };
   const access = createAccess({
     db,
     clock,
     logger,
     settings,
-    fallbacks: fallbacksFromCatalog({ modules: () => [], commands: () => [], permissions: () => declared, health: async () => [] }),
+    fallbacks: fallbacksFromCatalog(catalog),
+    operatorId: OWNER_ID,
+    operatorGranted: operatorGrantedFromCatalog(catalog),
   });
   const h = harness({ registry: registryOf({ commands: [['repo use', { moduleId: 'repos', spec }]] }), clock, access });
 
@@ -2129,6 +2181,7 @@ test('/repo use by a server admin WITHOUT the grant is denied before the handler
   await until(() => denied.answers.length > 0, 'the refusal');
   const refusal = JSON.stringify(denied.answers);
   ok(refusal.includes('You need `repos.manage`.'), refusal);
+  ok(refusal.includes('Ask the bot owner to run'), 'and it names the one person who can grant it');
   strictEqual(settings.get(toGuild(GUILD_ID), REPO_TARGET_SETTING), undefined, 'the handler never ran: no link written');
   strictEqual(moduleAudit.entries.length, 0, 'and nothing was audited as a change');
   const row = h.audit.entries.at(-1);

@@ -106,7 +106,7 @@ test('changing the default after filing changes nothing about a request already 
     const nonce = toCardNonce(row?.nonce ?? '');
     assert.ok(row !== undefined && nonce.ok);
     if (row === undefined || !nonce.ok) return;
-    const redrawn = approvalCardForRow(row, nonce.value);
+    const redrawn = approvalCardForRow(row, nonce.value, null);
     assert.ok(redrawn !== null);
     if (redrawn !== null) assert.equal(modelOn(redrawn), 'Sonnet 5.6', 'a Sponsor click redraws the same model');
     assert.equal((await dispatchOf(h, id)).signed, 'claude-sonnet-5-6');
@@ -141,7 +141,7 @@ test('a retry keeps the model', async () => {
       at: NOW,
       maxConcurrent: 5,
       maxConcurrentPerRepo: 5,
-      approvalId: newApprovalId(),
+      approvalId: newApprovalId(), approverId: '555555555555555555',
     });
     assert.equal(claimed, 'claimed');
     await h.build.run(payloadFor(id, row?.issueNumber ?? 1), runtime());

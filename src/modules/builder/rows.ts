@@ -97,6 +97,12 @@ export interface BuildRow {
    */
   readonly revisionCount: number;
   /**
+   * How many times the build job sent this row back because its approval no longer counted
+   * (migration 0010). Not a retry, so it is kept out of `retryCount` and never meets `maxRetries`.
+   * The fourth part of the job dedupe key - see `buildDedupeKey`.
+   */
+  readonly approvalVoids: number;
+  /**
    * WHO PAYS when it is not the requester (migration 0007): set only by that person's own Sponsor
    * click, cleared on every re-arm. Null: the requester pays.
    */
@@ -126,6 +132,13 @@ export interface BuildRow {
    * migration 0004, and on one nobody has approved yet.
    */
   readonly approvalId: string | null;
+  /**
+   * WHO GAVE THAT APPROVAL (migration 0009): the Approve clicker, or the approver who ran
+   * `/request retry`. Written and cleared together with `approvalId`. The dispatch pass re-checks
+   * that this person may still approve, because a grant can stop counting between the click and the
+   * spend. Null on a row approved before the column existed.
+   */
+  readonly approverId: string | null;
   /** When the token for the CURRENT attempt was signed, epoch ms. Re-stamped every attempt. */
   readonly approvalIssuedAt: number | null;
   /** When the FIRST attempt for this approval was made, epoch ms. Written once per approval. */
@@ -148,6 +161,7 @@ export type NewBuildRow = Omit<
   | 'updatedAt'
   | 'prUrl'
   | 'retryCount'
+  | 'approvalVoids'
   | 'revisionCount'
   | 'sponsorId'
   | 'needsSponsor'
@@ -156,6 +170,7 @@ export type NewBuildRow = Omit<
   | 'cardKind'
   | 'cardSuccess'
   | 'approvalId'
+  | 'approverId'
   | 'approvalIssuedAt'
   | 'firstDispatchAt'
 >;
@@ -242,6 +257,8 @@ export interface DispatchClaim extends RepoSlot {
   readonly at: number;
   /** Minted by the click and written in the same statement as the state change. */
   readonly approvalId: string;
+  /** Who clicked. In the same statement for the same reason. */
+  readonly approverId: string;
 }
 
 export interface BuildRepo {
@@ -392,7 +409,7 @@ export interface BuildRepo {
    * BOTH CAPS, ONE STATEMENT (RFC-001 PR 2.4): it goes straight to `dispatching`, so it takes a
    * repository dispatch slot as well as a guild slot - see `approveForDispatch`.
    */
-  reopenForDispatch(claim: SlotReopen & RepoSlot & { readonly approvalId: string }): SlotClaim;
+  reopenForDispatch(claim: SlotReopen & RepoSlot & { readonly approvalId: string; readonly approverId: string }): SlotClaim;
   /**
    * RE-ARM AN EXPIRED REQUEST FOR A SECOND LOOK BY AN APPROVER.
    *
@@ -404,7 +421,14 @@ export interface BuildRepo {
    *
    * The slot is claimed in this statement too, for the reason given on `reopenForDispatch`.
    */
-  reopenForApproval(claim: SlotReopen & { readonly nonce: string; readonly needsSponsor: boolean }): SlotClaim;
+  reopenForApproval(
+    claim: SlotReopen & {
+      readonly nonce: string;
+      readonly needsSponsor: boolean;
+      /** The build job found the approval void. Counted in `approval_voids`, not as a retry. */
+      readonly voided?: boolean;
+    },
+  ): SlotClaim;
   /**
    * RE-ARM A REQUEST WHOSE PULL REQUEST IS OPEN FOR A REVISION, back in front of an approver.
    *
@@ -514,12 +538,12 @@ const selectRow = (t: SqlIdent): SqlQuery => sql`
          issue_number AS issueNumber, issue_url AS issueUrl,
          run_id AS runId, run_url AS runUrl, pr_url AS prUrl,
          dispatch_attempts AS dispatchAttempts, retry_count AS retryCount,
-         revision_count AS revisionCount,
+         revision_count AS revisionCount, approval_voids AS approvalVoids,
          sponsor_id AS sponsorId, needs_sponsor AS needsSponsor,
          card_excerpt AS cardExcerpt, card_excerpt_truncated AS cardExcerptTruncated,
          card_kind AS cardKind, card_success AS cardSuccess, model,
          succeeded_at AS succeededAt,
-         approval_id AS approvalId, approval_issued_at AS approvalIssuedAt,
+         approval_id AS approvalId, approver_id AS approverId, approval_issued_at AS approvalIssuedAt,
          first_dispatch_at AS firstDispatchAt,
          surface_json AS surfaceJson,
          created_at AS createdAt, updated_at AS updatedAt
@@ -638,7 +662,7 @@ export const buildRepo = (db: Db): BuildRepo => {
           // ONE STATEMENT - see the interface comment. The issued-at columns are cleared because
           // they belong to the dispatch attempts of THIS approval, none of which has happened yet.
           sql`UPDATE ${t} SET state = 'dispatching', version = version + 1, updated_at = ${claim.at},
-                              approval_id = ${claim.approvalId},
+                              approval_id = ${claim.approvalId}, approver_id = ${claim.approverId},
                               approval_issued_at = NULL, first_dispatch_at = NULL
               WHERE id = ${claim.id} AND version = ${claim.expectVersion}
                 AND state = 'awaiting_approval' AND repo_key = ${claim.repoKey}
@@ -709,8 +733,8 @@ export const buildRepo = (db: Db): BuildRepo => {
           sql`UPDATE ${t} SET state = 'dispatching', run_id = NULL, run_url = NULL, sponsor_id = NULL,
                               pr_url = CASE WHEN revision_count > 0 THEN pr_url ELSE NULL END,
                               succeeded_at = NULL, dispatch_attempts = 0,
-                              approval_id = ${claim.approvalId}, approval_issued_at = NULL,
-                              first_dispatch_at = NULL,
+                              approval_id = ${claim.approvalId}, approver_id = ${claim.approverId},
+                              approval_issued_at = NULL, first_dispatch_at = NULL,
                               retry_count = retry_count + 1, version = version + 1, updated_at = ${claim.at}
               WHERE id = ${claim.id} AND version = ${claim.expectVersion} AND state = 'failed'
                 AND repo_key = ${claim.repoKey}
@@ -731,14 +755,17 @@ export const buildRepo = (db: Db): BuildRepo => {
       settle(
         sqlJoin([
           // No approval id: nobody has approved this yet. The Approve click mints one.
-          // FROM `expired` (never approved) OR `failed` (a retry nobody can pay for yet, which
-          // must find a new sponsor and so a new approval). The sponsor is cleared either way.
+          // FROM `expired` (never approved) OR `failed`: a retry by somebody who may not approve
+          // it, one nobody can pay for yet, or an approval the dispatch pass found void. The
+          // sponsor is cleared either way.
           sql`UPDATE ${t} SET state = 'awaiting_approval', nonce = ${claim.nonce},
                               run_id = NULL, run_url = NULL, succeeded_at = NULL,
                               pr_url = CASE WHEN revision_count > 0 THEN pr_url ELSE NULL END,
-                              approval_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
+                              approval_id = NULL, approver_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
                               sponsor_id = NULL, needs_sponsor = ${claim.needsSponsor ? 1 : 0},
-                              dispatch_attempts = 0, retry_count = retry_count + 1,
+                              dispatch_attempts = 0,
+                              retry_count = retry_count + ${claim.voided === true ? 0 : 1},
+                              approval_voids = approval_voids + ${claim.voided === true ? 1 : 0},
                               version = version + 1, updated_at = ${claim.at}
               WHERE id = ${claim.id} AND version = ${claim.expectVersion} AND state IN ('expired', 'failed')
                 AND`,
@@ -754,7 +781,7 @@ export const buildRepo = (db: Db): BuildRepo => {
         sqlJoin([
           sql`UPDATE ${t} SET state = 'awaiting_approval', nonce = ${claim.nonce},
                               run_id = NULL, run_url = NULL, succeeded_at = NULL,
-                              approval_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
+                              approval_id = NULL, approver_id = NULL, approval_issued_at = NULL, first_dispatch_at = NULL,
                               sponsor_id = NULL, needs_sponsor = ${claim.needsSponsor ? 1 : 0},
                               dispatch_attempts = 0, revision_count = revision_count + 1,
                               version = version + 1, updated_at = ${claim.at}
@@ -902,10 +929,13 @@ export function msUntilUtcDayEnd(nowMs: number): number {
  * arriving on purpose. `reconcile()` recomputes this from the row, so the two agree by
  * construction rather than by memory.
  */
-export function buildDedupeKey(id: RequestId, retryCount: number, revisionCount = 0): string {
+export function buildDedupeKey(id: RequestId, retryCount: number, revisionCount = 0, approvalVoids = 0): string {
   const retried = retryCount === 0 ? `build-${id}` : `build-${id}-r${String(retryCount)}`;
   // A revision's poller is a new job for a row whose first build's job finished long ago; the
   // `-v<k>` suffix keeps it from ever colliding with that one, or with a retry's. Every key an
   // unrevised row has ever used is unchanged.
-  return revisionCount === 0 ? retried : `${retried}-v${String(revisionCount)}`;
+  const revised = revisionCount === 0 ? retried : `${retried}-v${String(revisionCount)}`;
+  // A voided approval's job may still be finishing when the next Approve click queues a new one, so
+  // it needs a key of its own for the same reason a retry does. Again, no older key changes.
+  return approvalVoids === 0 ? revised : `${revised}-a${String(approvalVoids)}`;
 }

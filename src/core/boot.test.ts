@@ -402,6 +402,50 @@ test('the catalog renders the registry, quarantines included, with a health dead
   assert.equal(slowRow?.detail, 'health check timed out');
 });
 
+test('the catalog carries who may grant a key, or the access adapter would treat every key as a server manager\'s to give', () => {
+  const m = defineModule({
+    id: 'keys',
+    summary: 'x',
+    capabilities: ['audit'],
+    config: z.object({}),
+    permissions: { spend: { summary: 'x', fallback: 'nobody', grantableBy: 'operator' }, use: { summary: 'x', fallback: 'everyone' } },
+    publishes: {},
+    migrations: false,
+    setup: () => ({ commands: [], health: async () => ({ status: 'ok', detail: '' }) }),
+  });
+  const r = loadModules(
+    [{ source: 'a', descriptor: m }],
+    { ports: fakePortsOnly('m_keys_', ['db', 'audit', 'clock', 'catalog']), bus, logger, configFor: () => ({}), disabled: new Set() },
+  );
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  assert.deepEqual(
+    buildCatalog(r.value).permissions().map((p) => [p.permKey, p.grantableBy]),
+    [['keys.spend', 'operator'], ['keys.use', 'server-manager']],
+  );
+});
+
+test('a grantableBy the engine does not know is FATAL: a misspelt operator must not hand the key to server managers', () => {
+  const m = defineModule({
+    id: 'keys',
+    summary: 'x',
+    capabilities: ['audit'],
+    config: z.object({}),
+    // A module written in JavaScript, or with a cast: the type does not survive to the loader.
+    permissions: { spend: { summary: 'x', fallback: 'nobody', grantableBy: 'Operator' as 'operator' } },
+    publishes: {},
+    migrations: false,
+    setup: () => ({ commands: [], health: async () => ({ status: 'ok', detail: '' }) }),
+  });
+  const r = loadModules(
+    [{ source: 'a', descriptor: m }],
+    { ports: fakePortsOnly('m_keys_', ['db', 'audit', 'clock', 'catalog']), bus, logger, configFor: () => ({}), disabled: new Set() },
+  );
+  assert.equal(r.ok, false);
+  if (r.ok) return;
+  assert.match(r.error.map(describeProblem).join('\n'), /"keys" declares permission "spend" with grantableBy "Operator"\. Known: server-manager, operator/u);
+});
+
 test('an orphaned job type is reported rather than silently dropped', () => {
   const r = buildRegistry([install(moduleWithCommand('orph', 'x'))]);
   assert.ok(r.ok);

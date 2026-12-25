@@ -66,7 +66,7 @@ import {
 import { fakeCatalog, fakeLogger } from '#testing/fakes';
 
 import { EMBED_DESCRIPTION_MAX, renderView } from '#adapters/discord/render';
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createSettings } from '#adapters/system/settings';
 import { createTestDb } from '#adapters/system/testdb';
 import { createJobSystem } from '#adapters/system/jobs';
@@ -460,7 +460,7 @@ test('in a DM, `guild-admin` denies a server manager — only the app owner reac
     [],
     [{ moduleId: 'admin', key: 'view', permKey: 'admin.view', summary: declared.summary, fallback: declared.fallback }],
   );
-  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog) });
+  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog), operatorId: OWNER, operatorGranted: operatorGrantedFromCatalog(catalog) });
   const ref = permissionRef('admin', 'view');
 
   const manager = { userId: userId(MANAGER), roleIds: [] as readonly RoleId[], memberPermissions: MANAGE_GUILD, isAppOwner: false };
@@ -486,7 +486,7 @@ test('an explicit grant still works, so an operator can delegate without Manage 
     [],
     [{ moduleId: 'admin', key: 'view', permKey: 'admin.view', summary: declared.summary, fallback: declared.fallback }],
   );
-  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog) });
+  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog), operatorId: OWNER, operatorGranted: operatorGrantedFromCatalog(catalog) });
 
   const granted = access.grantByKey(
     guildId(GUILD),

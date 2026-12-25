@@ -1,7 +1,7 @@
 /**
  * `/repo use|show|clear` (RFC-001 PR 2.2, section 7.2), against the REAL settings adapter and the
  * REAL `ReposPort` wired exactly as the composition root wires it: `createReposPort(set,
- * repoTargetReader(settings), activity)`. So "after /repo use, the guild resolves there" is
+ * repoTargetReader(settings, counts), activity)`. So "after /repo use, the guild resolves there" is
  * asserted through the same `core_settings` row the builder's front door reads.
  *
  * Authorization is asserted against the REAL access adapter (`fakeAccess` allows everything),
@@ -16,7 +16,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { createEventBus } from '#core/events';
-import { newRequestId, toChannelId, toGuildId, toRoleId, toUserId, type GuildId, type RoleId, type UserId } from '#core/ids';
+import { newRequestId, toChannelId, toGuildId, toUserId, type GuildId, type RoleId, type UserId } from '#core/ids';
 import type { Args } from '#core/args';
 import type { CommandSpec, InstalledModule, Invocation, Outcome, ProgressHandle } from '#core/module';
 import { permissionRef } from '#core/policy';
@@ -40,7 +40,7 @@ import {
 } from '#core/ports/repos';
 import { fakeAudit, fakeLogger, type FakeAudit } from '#testing/fakes';
 
-import { createAccess, fallbacksFromCatalog } from '#adapters/system/access';
+import { createAccess, fallbacksFromCatalog, operatorGrantedFromCatalog } from '#adapters/system/access';
 import { createSettings, type SettingsStore } from '#adapters/system/settings';
 import { createTestDb } from '#adapters/system/testdb';
 import { manualClock } from '#adapters/system/clock';
@@ -66,16 +66,14 @@ function userId(raw: string): UserId {
   if (!r.ok) throw new Error('fixture');
   return r.value;
 }
-function roleId(raw: string): RoleId {
-  const r = toRoleId(raw);
-  if (!r.ok) throw new Error('fixture');
-  return r.value;
-}
 
 const GUILD = guildId();
 const OPERATOR = userId('200000000000000001');
-/** A server manager who granted themselves `repos.manage`. */
+/** Somebody the operator granted `repos.manage`. */
 const DELEGATE = userId('200000000000000009');
+/** Somebody whose grant of it does not count: they manage the server and made it themselves. */
+const MANAGER = userId('200000000000000008');
+const counts = (_guild: GuildId, by: string): boolean => by === OPERATOR || by === DELEGATE;
 /** In `BUILDER_GUILD_IDS`. */
 const LISTED_GUILD = '100000000000000077';
 
@@ -117,7 +115,7 @@ function rig(entries: readonly RepoSetEntry[] = TWO): Rig {
   ];
   const repos = createReposPort(
     set,
-    repoTargetReader(settings),
+    repoTargetReader(settings, counts),
     () => activity,
     builderGuildAccess({ configuredGuildIds: [LISTED_GUILD], operatorId: OPERATOR, settings }),
   );
@@ -227,7 +225,7 @@ test('repo.target: written as { key }, read back through readRepoTarget over the
   const db = createTestDb();
   const settings = createSettings({ db, clock: manualClock(), logger: silentLogger() });
   const set = minted(TWO);
-  const port = createReposPort(set, repoTargetReader(settings));
+  const port = createReposPort(set, repoTargetReader(settings, counts));
   const g = guildId('100000000000000004');
   const events = set.byKey('events');
   assert.ok(events !== null);
@@ -271,7 +269,7 @@ test('/repo use with a key outside the configured set is REFUSED with the RFC se
 
 test('/repo use links the guild, is audited as repos.use { guildId, from, to }, and moves only NEW requests', async () => {
   const r = rig();
-  const port = createReposPort(r.set, repoTargetReader(r.settings));
+  const port = createReposPort(r.set, repoTargetReader(r.settings, counts));
 
   const first = viewOf(await r.command('repo use').handle(invocation('events')));
   assert.match(first, /Linked\. New requests from this server build in `events` \(`acme\/events-modules`\)\./u);
@@ -326,7 +324,7 @@ test("/repo use by anybody but the application owner links the server but does N
   assert.match(used, /Linked/u);
   assert.match(used, BUILDS_OFF, 'and says so, with what to set');
   assert.equal(r.repos.target(GUILD).kind, 'mapped', 'the link routes');
-  assert.deepEqual(r.repos.builderAccess(GUILD), { allowed: false }, 'repos.manage is grantable by a server manager, so it cannot be the opt-in');
+  assert.deepEqual(r.repos.builderAccess(GUILD), { allowed: false }, 'choosing the repository is not turning builds on');
   assert.match(viewOf(await r.command('repo show').handle(invocation())), BUILDS_OFF);
 });
 
@@ -423,13 +421,35 @@ test('/repo show: the mapping, the repository\'s health and cap (from the builde
 
 test('/repo show: a link to a repository the operator removed reads STALE, not "the default"', async () => {
   const r = rig();
-  r.settings.set(GUILD, REPO_TARGET_SETTING, { key: 'gone' });
+  r.settings.set(GUILD, REPO_TARGET_SETTING, { key: 'gone', linkedBy: OPERATOR });
   const text = viewOf(await r.command('repo show').handle(invocation()));
   assert.match(text, /linked to `gone`, which this bot is no longer configured for, so nothing can be built from it/u);
   assert.ok(!text.includes('in flight here'), 'no repository, so no per-repository line');
 
   // ...and /repo clear removes a stale link like any other.
   assert.match(viewOf(await r.command('repo clear').handle(invocation())), /Unlinked/u);
+});
+
+test('A LINK MADE BY SOMEBODY WHO MAY NOT CHOOSE is ignored: it picks no repository, /repo show says so, and /repo use replaces it', async () => {
+  for (const [linkedBy, said] of [[MANAGER, new RegExp(`<@${MANAGER}> made it`, 'u')], [undefined, /no record of who made it/u]] as const) {
+    const r = rig();
+    // A server the operator allowed, whose own manager pointed it at another of their repositories.
+    const listed = guildId(LISTED_GUILD);
+    r.settings.set(listed, REPO_TARGET_SETTING, linkedBy === undefined ? { key: 'events' } : { key: 'events', linkedBy });
+    assert.deepEqual(r.repos.target(listed), { kind: 'ignored', key: 'events', linkedBy: linkedBy ?? null });
+    assert.equal(r.repos.resolve(listed), null, 'neither the linked repository nor, silently, the default');
+
+    const shown = viewOf(await r.command('repo show').handle(invocation(undefined, listed)));
+    assert.match(shown, /link to `events` is \*\*ignored\*\*, so nothing can be built from it/u);
+    assert.match(shown, said);
+    assert.ok(!shown.includes('acme/'), 'no repository name for a link nobody trusted made');
+
+    // THE SAME KEY again, by the operator or by somebody they granted repos.manage.
+    const actor = linkedBy === undefined ? DELEGATE : OPERATOR;
+    assert.match(viewOf(await r.command('repo use').handle(invocation('events', listed, actor))), /Linked/u);
+    assert.equal(r.repos.resolve(listed)?.key, 'events');
+    assert.deepEqual(r.audit.entries.map((e) => [e.action, e.actorId]), [['repos.use', actor]]);
+  }
 });
 
 // ---------------------------------------------------------------------------------------
@@ -451,12 +471,12 @@ test('repos.manage falls back to NOBODY: a server admin is denied, the operator 
     modules: () => [],
     commands: () => [],
     permissions: () => [
-      { moduleId: 'repos', key: 'manage', permKey: 'repos.manage', summary: manage.summary, fallback: manage.fallback },
+      { moduleId: 'repos', key: 'manage', permKey: 'repos.manage', ...manage },
       { moduleId: 'repos', key: 'view', permKey: 'repos.view', summary: view.summary, fallback: view.fallback },
     ],
     health: async () => [],
   };
-  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog) });
+  const access = createAccess({ db, clock, logger, settings, fallbacks: fallbacksFromCatalog(catalog), operatorId: OPERATOR, operatorGranted: operatorGrantedFromCatalog(catalog) });
   const manageRef = permissionRef('repos', 'manage');
   const viewRef = permissionRef('repos', 'view');
 
@@ -470,9 +490,10 @@ test('repos.manage falls back to NOBODY: a server admin is denied, the operator 
   assert.equal(access.check(GUILD, viewRef, admin).allowed, true, 'a server admin may SEE where its requests go');
   assert.equal(access.check(GUILD, viewRef, member).allowed, false);
 
-  const delegate = roleId('300000000000000001');
-  assert.ok(access.grantByKey(GUILD, 'repos.manage', { kind: 'role', id: delegate }, OPERATOR).ok, 'grantable with /access grant');
-  assert.equal(access.check(GUILD, manageRef, { ...member, roleIds: [delegate] }).allowed, true);
+  const delegate = { kind: 'user', id: member.userId } as const;
+  assert.equal(access.grantByKey(GUILD, 'repos.manage', delegate, admin.userId).ok, false, 'nor may a server admin hand it to anybody');
+  assert.ok(access.grantByKey(GUILD, 'repos.manage', delegate, OPERATOR).ok, 'the operator may, with /access grant');
+  assert.equal(access.check(GUILD, manageRef, member).allowed, true);
 });
 
 test('health says how many repositories are configured and which is the default', async () => {

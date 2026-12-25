@@ -18,7 +18,7 @@
  */
 
 import type { JsonObject } from '#core/json';
-import type { GuildId } from '#core/ids';
+import { toGuildId, type GuildId } from '#core/ids';
 import { REPO_TARGET_SETTING, type ClockPort, type DbPort, type LoggerPort, type SettingsPort } from '#core/ports';
 import { sql } from '#core/sql';
 import { CORE_TABLES } from '#adapters/system/schema';
@@ -28,6 +28,8 @@ import { jsonCol, textCol, type Row } from '#adapters/system/rows';
 export interface SettingsStore extends SettingsPort {
   /** Drop one guild's cache, or every guild's when called with no argument. */
   invalidate(guildId?: GuildId): void;
+  /** Every guild that has a row for one key. For the boot warning about links. */
+  guildsWith(key: string): readonly GuildId[];
 }
 
 export interface SettingsDeps {
@@ -98,6 +100,14 @@ export function createSettings(deps: SettingsDeps): SettingsStore {
     invalidate(guildId?: GuildId): void {
       if (guildId === undefined) cache.clear();
       else cache.delete(guildId);
+    },
+
+    guildsWith(key: string): readonly GuildId[] {
+      const rows = db.query<Row>(sql`SELECT guild_id FROM ${table} WHERE key = ${key} ORDER BY guild_id`);
+      return rows.flatMap((row) => {
+        const guildId = toGuildId(textCol(row, 'guild_id') ?? '');
+        return guildId.ok ? [guildId.value] : [];
+      });
     },
   };
 }

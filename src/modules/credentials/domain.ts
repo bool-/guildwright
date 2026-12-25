@@ -293,6 +293,15 @@ export function staleServerLinkError(key: string): AppError {
   );
 }
 
+/** The refusal for a server whose link was made by somebody who may not choose its repository. */
+export function ignoredServerLinkError(key: string): AppError {
+  return errors.config(
+    'repos.ignored_link',
+    `This server's link to the repository ${key} was not made by somebody who may choose it, so there is nowhere to store a credential for it.`,
+    'Ask the bot operator to run /repo use in this server.',
+  );
+}
+
 /** A DM `/credentials set` on a bot with several repositories, without `repo:`. */
 export function repoChoiceRequiredError(keys: readonly string[]): AppError {
   return errors.validation(
@@ -447,6 +456,8 @@ export class CredentialService {
         return Ok(t.repo);
       case 'stale':
         return Err(staleServerLinkError(t.key));
+      case 'ignored':
+        return Err(ignoredServerLinkError(t.key));
       case 'none':
         return Err(unlinkedServerError());
       default: {

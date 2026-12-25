@@ -3,7 +3,7 @@
  *
  * WHAT THIS MODULE IS FOR, stated plainly because it is not obvious from the code:
  *
- * Every denial message in this bot ends with "ask a server manager to run `/access grant ...`".
+ * Every denial message in this bot ends with "ask somebody to run `/access grant ...`".
  * Until this module existed, that sentence named a command that did not exist. `core_access`
  * had exactly one writer - `AccessPort.grant`, which takes a `PermissionRef` - and a module
  * cannot mint another module's ref, deliberately. So no module could offer the grant, and the
@@ -20,6 +20,11 @@
  * the ADAPTER, which can reach the boot catalog, proves the string names a permission some
  * module really declared before it mints anything. An unknown key is refused there and refused
  * again here; `PUBLIC` is refused in both places too.
+ *
+ * WHO MAY GRANT A KEY is decided by the adapter as well, not here. A key declared
+ * `grantableBy: 'operator'` (`builder.approve`, `repos.manage`) is granted only by
+ * `DISCORD_OWNER_ID` and only to a user; everybody else who holds `access.manage` can still list
+ * and revoke it. Revoking only ever takes authority away, so it needs no such rule.
  */
 
 import { Err, Ok, type Result } from '#core/result';
@@ -45,8 +50,12 @@ export interface AccessRow {
   readonly permKey: string;
   readonly summary: string;
   readonly fallback: string;
-  /** Explicit L1 grants. Empty means the fallback is the entire answer. */
+  /** Explicit L1 grants that count. Empty means the fallback is the entire answer. */
   readonly subjects: readonly GrantSubject[];
+  /** Rows that do NOT count: an operator-granted key, granted by somebody else or to a role. */
+  readonly ignored: readonly GrantSubject[];
+  /** True when only the bot owner can grant the key (`grantableBy: 'operator'`). */
+  readonly operatorOnly: boolean;
   /** A grant whose key no installed module declares any more, e.g. after a module was removed. */
   readonly orphan: boolean;
 }
@@ -107,11 +116,11 @@ export class AccessAdminService {
 
   /** The `/access list` answer: every declared key joined against this guild's grants. */
   overview(guildId: GuildId): readonly AccessRow[] {
-    const ungrouped = new Map<string, GrantSubject[]>();
+    const ungrouped = new Map<string, { counted: GrantSubject[]; ignored: GrantSubject[] }>();
     for (const g of this.access.list(guildId)) {
-      const list = ungrouped.get(g.permKey) ?? [];
-      list.push(g.subject);
-      ungrouped.set(g.permKey, list);
+      const lists = ungrouped.get(g.permKey) ?? { counted: [], ignored: [] };
+      (g.ignored === true ? lists.ignored : lists.counted).push(g.subject);
+      ungrouped.set(g.permKey, lists);
     }
 
     const rows: AccessRow[] = [];
@@ -120,7 +129,9 @@ export class AccessAdminService {
         permKey: p.permKey,
         summary: p.summary,
         fallback: p.fallback,
-        subjects: ungrouped.get(p.permKey) ?? [],
+        subjects: ungrouped.get(p.permKey)?.counted ?? [],
+        ignored: ungrouped.get(p.permKey)?.ignored ?? [],
+        operatorOnly: (p.grantableBy ?? 'server-manager') !== 'server-manager',
         orphan: false,
       });
       ungrouped.delete(p.permKey);
@@ -131,12 +142,14 @@ export class AccessAdminService {
     // more grants nothing, so an operator reading only the declared keys would never learn
     // that the allow-list still names somebody. `check` denies it; `/access list` says so.
     const orphans = [...ungrouped.entries()].sort(([a], [b]) => a.localeCompare(b));
-    for (const [permKey, subjects] of orphans) {
+    for (const [permKey, lists] of orphans) {
       rows.push({
         permKey,
         summary: 'No installed module declares this key; the grant gates nothing.',
         fallback: 'nobody',
-        subjects,
+        subjects: [...lists.counted, ...lists.ignored],
+        ignored: [],
+        operatorOnly: false,
         orphan: true,
       });
     }

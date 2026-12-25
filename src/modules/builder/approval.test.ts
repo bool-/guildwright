@@ -21,7 +21,6 @@ import {
   GUILD,
   HOUR,
   NOW,
-  REQUESTER,
   RUN_URL,
   SURFACE,
   channelId,
@@ -74,6 +73,7 @@ test('Approve mints an approval id and writes it IN the compare-and-set, so only
     const row = h.repo.get(id);
     assert.equal(row?.state, 'dispatching');
     assert.match(row?.approvalId ?? '', UUID, 'the row now carries the approval id');
+    assert.equal(row?.approverId, APPROVER, 'and who clicked: the dispatch pass re-checks THIS person, not the requester');
     assert.equal(row?.approvalIssuedAt, null, 'not signed yet: the dispatch pass stamps that');
     assert.equal(row?.firstDispatchAt, null);
 
@@ -83,6 +83,7 @@ test('Approve mints an approval id and writes it IN the compare-and-set, so only
     const second = await approveAction(h).handle(approveClick(h, id, '666666666666666666'));
     assert.equal(second.kind, 'fail', 'the second approver loses');
     assert.equal(h.repo.get(id)?.approvalId, held, 'and the winner\'s id is untouched');
+    assert.equal(h.repo.get(id)?.approverId, APPROVER, 'nor does the loser become the approver');
 
     // The audit row and the payload no longer disagree about which id is live.
     const audited = h.audit.entries.find((r) => r.action === 'builder.approve');
@@ -176,7 +177,7 @@ test('a dispatching row with NO approval id is refused and finished failed, so /
     assert.equal(h.repo.get(id)?.state, 'failed', 'finished, so the slot is released and retry accepts it');
 
     // ...and retry mints a fresh id into the re-armed row.
-    const retried = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: REQUESTER }));
+    const retried = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }));
     assert.equal(retried.kind, 'view', 'retry accepted the failed row');
     const row = h.repo.get(id);
     assert.equal(row?.state, 'dispatching');
@@ -211,7 +212,7 @@ test('retry mints a FRESH approval id - the old one has been consumed by the rep
     const original = h.repo.get(id)?.approvalId;
     h.repo.finish(id, 'failed', NOW);
 
-    const retried = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: REQUESTER }));
+    const retried = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }));
     assert.equal(retried.kind, 'view');
     const fresh = h.repo.get(id)?.approvalId;
     assert.match(fresh ?? '', UUID);
@@ -311,7 +312,7 @@ test('the unique index: two live rows cannot share an approval id', () => {
     const b = seedAwaiting(h.repo, 2);
     const held = h.repo.get(a)?.approvalId ?? '';
     assert.throws(
-      () => h.repo.approveForDispatch({ id: b, expectVersion: h.repo.get(b)?.version ?? 0, repoKey: 'default', at: NOW, maxConcurrentPerRepo: 9, approvalId: held }),
+      () => h.repo.approveForDispatch({ id: b, expectVersion: h.repo.get(b)?.version ?? 0, repoKey: 'default', at: NOW, maxConcurrentPerRepo: 9, approvalId: held, approverId: '555555555555555555' }),
       /UNIQUE|constraint/iu,
       'the database refuses, so no code path can make two rows spend one approval',
     );

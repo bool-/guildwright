@@ -23,6 +23,7 @@ import { Err } from '#core/result';
 import { errors } from '#core/errors';
 import { newApprovalId, toGuildId, type GuildId } from '#core/ids';
 import {
+  APPROVER,
   GUILD,
   HOUR,
   NOW,
@@ -128,6 +129,18 @@ test('ROUTING: a guild linked to a repository the operator REMOVED is refused - 
   }
 });
 
+test('ROUTING: a link made by somebody who may not choose the repository is refused - nothing is filed there or in the default', async () => {
+  const h = harness({}, {}, {}, twoRepos(), () => ({ key: 'events', linkedBy: '200000000000000008' }));
+  try {
+    const out = await requestForm(h).handle(submission());
+    assert.equal(out.kind === 'fail' ? out.error.code : out.kind, 'config.repos.ignored_link');
+    assert.equal(h.issues.created.length, 0);
+    assert.equal(h.neighbours['events']?.issues.created.length, 0);
+  } finally {
+    h.close();
+  }
+});
+
 // ---------------------------------------------------------------------------------------
 // Later steps follow the ROW's key
 // ---------------------------------------------------------------------------------------
@@ -143,7 +156,7 @@ test('ROW KEY WINS: re-linking the guild mid-build does not move the poll', asyn
     const row = h.repo.recentForRequester(GUILD, REQUESTER, 1)[0];
     assert.ok(row !== undefined && row.issueNumber !== null);
     assert.equal(row.repoKey, 'events');
-    assert.equal(h.repo.approveForDispatch({ id: row.id, expectVersion: row.version, repoKey: 'events', at: NOW, maxConcurrentPerRepo: 2, approvalId: newApprovalId() }), 'claimed');
+    assert.equal(h.repo.approveForDispatch({ id: row.id, expectVersion: row.version, repoKey: 'events', at: NOW, maxConcurrentPerRepo: 2, approvalId: newApprovalId(), approverId: '555555555555555555' }), 'claimed');
 
     // The operator re-links the guild while the request is being built.
     l.table.set(GUILD, 'main');
@@ -171,7 +184,7 @@ test('RETRY RE-RESOLVES THE ROW\'S KEY: a failed build in events retries in even
     const id = seedDispatching(h.repo, 42, 'events');
     assert.ok(h.repo.finish(id, 'failed', NOW));
 
-    const out = await commandOf(h, 'request retry').handle(invocation({ args: { id } }));
+    const out = await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }));
     assert.equal(out.kind, 'view', 're-armed');
     assert.equal(events.builds.gateChecks, 1, 'the retry gated in the row\'s repository');
     assert.equal(h.builds.gateChecks, 0, 'not in the guild\'s current one');

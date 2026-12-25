@@ -11,8 +11,9 @@
  *   /request list          your own recent requests, with state and links
  *   /request list all:true everything waiting for an approver here (needs `builder.approve`)
  *   /request cancel <id>   withdraw your own; an approver may withdraw anybody's
- *   /request retry <id>    re-run a failed build, or put an expired one back in front of an
- *                          approver - without retyping and without a second issue
+ *   /request retry <id>    put a failed or expired request back in front of an approver -
+ *                          without retyping and without a second issue. A failed build runs
+ *                          again at once when the person retrying could approve it
  *   /request revise <id>   ask the agent to change the pull request it opened, through the
  *                          same approval as a new build, on the same branch and the same PR
  *
@@ -26,6 +27,10 @@
  * 2. **An EXPIRED request has never been approved, so retrying it may not dispatch.** It goes
  *    back to `awaiting_approval` on a brand-new card and a human still has to click Approve.
  *    Sending it to `dispatching` would mean anybody could buy a build by waiting two days.
+ *
+ * 3. **A retry that dispatches IS an approval, so only somebody who may approve gets one.** An
+ *    earlier approval is not reused: whoever gave it may have lost the right since, and a row
+ *    approved that way could otherwise be run again `maxRetries` times by its requester.
  */
 
 import type {
@@ -95,6 +100,7 @@ import {
 } from '#modules/builder/cards';
 import {
   builderGuildRefusal,
+  cardRepository,
   githubForRow,
   repositoryLabel,
   reopenIssue,
@@ -147,6 +153,8 @@ export interface HistoryConfig {
   readonly approvalTtlMs: number;
   readonly buildDeadlineMs: number;
   readonly requireOwnCredentials: boolean;
+  /** Whether an approver may approve - and so directly re-run - their own request. */
+  readonly allowSelfApproval: boolean;
   /** How many `/request revise` one request may ask for. */
   readonly maxRevisions: number;
   /** The same cap `/request new` puts on one fenced field of the issue body. */
@@ -215,8 +223,8 @@ function listCommand(deps: HistoryDeps): CommandSpec {
             // stop - the dead end `AppError.nextStep` exists to make impossible.
             error: errors.forbidden(
               'builder.approve',
-              'a server admin',
-              'Ask an admin to run /access grant builder.approve for you, or run /request list without `all` to see your own requests.',
+              'the bot owner',
+              'Ask the bot owner to run /access grant builder.approve for you, or run /request list without `all` to see your own requests.',
             ),
           };
         }
@@ -291,7 +299,7 @@ function cancelCommand(deps: HistoryDeps): CommandSpec {
       // cancel lands while an attempt is already in flight.
       let stoppedPolling = false;
       if (wasRunning) {
-        const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount));
+        const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount, row.approvalVoids));
         if (jobId !== undefined) {
           const cancelled = deps.ports.jobs.cancel(jobId);
           stoppedPolling = cancelled.ok && cancelled.value;
@@ -371,7 +379,7 @@ async function cancelRevision(deps: HistoryDeps, inv: Invocation, row: BuildRow,
   }
   let stoppedPolling = false;
   if (wasRunning) {
-    const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount));
+    const jobId = deps.ports.jobs.findByDedupeKey(buildDedupeKey(row.id, row.retryCount, row.revisionCount, row.approvalVoids));
     if (jobId !== undefined) {
       const cancelled = deps.ports.jobs.cancel(jobId);
       stoppedPolling = cancelled.ok && cancelled.value;
@@ -512,7 +520,7 @@ function receiptLine(run: CancelledRun): SafeMarkdown {
 function retryCommand(deps: HistoryDeps): CommandSpec {
   return {
     name: 'request retry',
-    description: 'Run a failed build again, or put an expired request back in front of an approver',
+    description: 'Retry a failed or expired request. It needs a new approval unless an approver retries it',
     surface: 'guild',
     options: [ID_OPTION],
     permission: deps.perms.request,
@@ -563,9 +571,8 @@ function retryCommand(deps: HistoryDeps): CommandSpec {
 
       // NO FREE BUILDS, ON THE RETRY PATH TOO - and NO INHERITED SPONSOR. A retry is a new spend,
       // and nobody's bill may grow from a Sponsor click made for an earlier build. So it asks
-      // about the ROW's requester (they pay, not the caller): if they can, a failed build is
-      // re-dispatched straight away on their credentials, as before; if they cannot, it goes back
-      // in front of an approver on a new card that asks for a sponsor, rather than being refused.
+      // about the ROW's requester (they pay, not the caller): if they cannot, it goes back in
+      // front of an approver on a new card that asks for a sponsor, rather than being refused.
       let requesterCanPay = true;
       if (deps.cfg.requireOwnCredentials) {
         const can = await canPay(target.value.builds, row.requesterId);
@@ -585,7 +592,9 @@ function retryCommand(deps: HistoryDeps): CommandSpec {
       // approval card instead: the requester never agreed to pay for it, and the old sponsor's
       // click was for that build, not this one.
       const requesterWasPayer = row.needsSponsor === 0;
-      return row.state === 'failed' && requesterCanPay && requesterWasPayer
+      // AND ONLY FOR SOMEBODY WHO COULD CLICK APPROVE ON IT NOW - the same two questions that
+      // button asks. For anybody else the card IS the retry.
+      return row.state === 'failed' && requesterCanPay && requesterWasPayer && mayApproveNow(deps, inv, row)
         ? redispatch(deps, inv, row, issueNumber)
         : reArmForApproval(deps, inv, row, issueNumber, !requesterCanPay || !requesterWasPayer);
     },
@@ -764,6 +773,7 @@ function reviseCommand(deps: HistoryDeps): CommandSpec {
         requesterId: row.requesterId,
         issueNumber,
         issueUrl: storedUrl(row.issueUrl),
+        repository: cardRepository(deps.ports, row.repoKey),
         retryCount: row.retryCount,
         revision: { number: revision, prUrl: pr.value.url },
         ...fundingOf({ sponsorId: null, needsSponsor: needsSponsor ? 1 : 0 }),
@@ -876,7 +886,8 @@ function retryableState(row: BuildRow): Result<void, AppError> {
 }
 
 /**
- * A FAILED build, run again against the same issue and the same branch.
+ * A FAILED build, run again against the same issue and the same branch. The caller has been
+ * proved able to approve it (`mayApproveNow`).
  *
  * ORDER MATTERS AND IT IS DELIBERATE: state first, card second, job last.
  *
@@ -907,6 +918,8 @@ async function redispatch(
     // re-sent it would be refused as a replay. A retry is a new spend and gets a new id,
     // written inside the same guarded UPDATE that re-arms the row.
     approvalId: newApprovalId(),
+    // The retry is the approval, so whoever ran it is the approver the dispatch pass re-checks.
+    approverId: inv.actor.userId,
   });
   if (claimed !== 'claimed') {
     return { kind: 'fail', error: claimRefusal(deps, row, claimed, 'how it is getting on') };
@@ -932,7 +945,7 @@ async function redispatch(
     // `retryCount + 1` because the row has already been bumped. The dead job from the previous
     // attempt may still be in `core_jobs` under the old key, and one live job per (module,
     // dedupeKey) would otherwise drop this enqueue on the floor.
-    dedupeKey: buildDedupeKey(row.id, attempt, row.revisionCount),
+    dedupeKey: buildDedupeKey(row.id, attempt, row.revisionCount, row.approvalVoids),
   });
   if (!enqueued.ok) return { kind: 'fail', error: enqueued.error };
 
@@ -959,7 +972,7 @@ async function redispatch(
 }
 
 /**
- * An EXPIRED request, put back in front of an approver.
+ * An EXPIRED request, or a FAILED one whose retry may not dispatch, put back in front of an approver.
  *
  * READ THE STATE IT GOES TO: `awaiting_approval`, not `dispatching`. An expired request is one
  * NOBODY EVER APPROVED, so re-running it directly would mean the spend gate could be walked
@@ -1028,6 +1041,7 @@ async function reArmForApproval(
     requesterId: row.requesterId,
     issueNumber,
     issueUrl: storedUrl(row.issueUrl),
+    repository: cardRepository(deps.ports, row.repoKey),
     retryCount: row.retryCount + 1,
     retryReason: fromState === 'failed' ? 'failed' : 'expired',
     ...(row.revisionCount > 0 ? { revision: { number: row.revisionCount, prUrl: storedUrl(row.prUrl) } } : {}),
@@ -1200,8 +1214,8 @@ async function loadForAction(deps: HistoryDeps, inv: Invocation): Promise<Result
     return Err(
       errors.forbidden(
         'builder.approve',
-        'a server admin',
-        'You can only act on requests you opened. Run /request list to see them, or ask an admin for /access grant builder.approve.',
+        'the bot owner',
+        'You can only act on requests you opened. Run /request list to see them, or ask the bot owner for /access grant builder.approve.',
       ),
     );
   }
@@ -1221,6 +1235,11 @@ function readRequestId(raw: UserText): Result<RequestId, AppError> {
   const name = toPlainName(raw, { maxLength: 32 });
   if (!name.ok) return name;
   return toRequestId(renderPlainName(name.value).trim());
+}
+
+/** Could this caller approve THIS request now? The permission, and the separation of duty. */
+function mayApproveNow(deps: HistoryDeps, inv: Invocation, row: BuildRow): boolean {
+  return isApprover(deps, inv) && (deps.cfg.allowSelfApproval || row.requesterId !== inv.actor.userId);
 }
 
 /** Is this caller an approver here? The same decision the router makes for the Approve button. */

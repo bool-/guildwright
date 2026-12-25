@@ -283,4 +283,8 @@ export default defineModule({
 });
 ```
 
+A permission whose effects reach outside the server it is used in (it runs code, spends the
+operator's money, or chooses a repository) also takes `grantableBy: 'operator'`. Without it, anybody
+with Manage Server in any server the bot is in can grant the key to themselves.
+
 No decorators, no container, no registration call. The folder is the wiring.

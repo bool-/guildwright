@@ -4,7 +4,8 @@
  * FOUR LAYERS, IN ORDER, AND THE ORDER IS THE DESIGN:
  *
  *   L0-owner      the configured application owner. One person, from config, not a grant.
- *   L1-allowlist  an explicit `core_access` row for this guild: a ROLE or a USER.
+ *   L1-allowlist  an explicit `core_access` row for this guild: a ROLE or a USER. For a key
+ *                 declared `grantableBy: 'operator'`, only a row the operator made, for a user.
  *   L2-fallback   what the DECLARING MODULE said should happen with no allow-list. Read from
  *                 the registry, never from the `PermissionRef` - a ref carries no `fallback`
  *                 precisely so a forged one cannot choose its own answer.
@@ -32,6 +33,11 @@
  *      creating a second one meant hand-editing SQLite. `grantByKey`/`revokeByKey` below are
  *      the door that fixes it WITHOUT weakening the ref: they take a string and prove it
  *      against the boot catalog before minting anything.
+ *  (6) "A server manager approved their own build." `access.manage` falls back to Manage Server,
+ *      so in any server the manager could grant `builder.approve` to a second account of theirs
+ *      and run a prompt of their choosing in the operator's repository. A key declared
+ *      `grantableBy: 'operator'` is refused at `grant` for anybody else, AND `check` re-reads
+ *      `granted_by` on every row, so a grant made before the rule existed does not survive it.
  *
  * WHY the grants are CACHED per guild: `check` is synchronous and runs inside the 3-second
  * interaction window, on every command, click and hook. The cache is dropped on every write
@@ -42,7 +48,7 @@ import type { AppError } from '#core/errors';
 import { errors } from '#core/errors';
 import { Err, Ok, type Result } from '#core/result';
 import type { GuildId, UserId } from '#core/ids';
-import { toRoleId, toUserId } from '#core/ids';
+import { toGuildId, toRoleId, toUserId } from '#core/ids';
 import { hasManageGuild } from '#core/permissions';
 import type { AccessDecision, Fallback, PermissionRef } from '#core/policy';
 import { isPublic, permissionKey, permissionRef } from '#core/policy';
@@ -74,6 +80,17 @@ export function fallbacksFromCatalog(catalog: CatalogPort): FallbackResolver {
   };
 }
 
+/** Whether only the operator may grant a key. A function for the same reason. */
+export type OperatorGrantedResolver = (permKey: string) => boolean;
+
+/**
+ * Build it from the boot catalog, beside the fallbacks. FAILS CLOSED: a value that is
+ * neither absent nor `'server-manager'` counts as the operator's. The registry already refuses one it does not know.
+ */
+export function operatorGrantedFromCatalog(catalog: CatalogPort): OperatorGrantedResolver {
+  return (permKey) => catalog.permissions().some((p) => p.permKey === permKey && (p.grantableBy ?? 'server-manager') !== 'server-manager');
+}
+
 /** Everything `checkSelfApproval` needs beyond a normal check. */
 export interface SelfApprovalInput {
   readonly guildId: GuildId | null;
@@ -95,6 +112,14 @@ export interface AccessControl extends AccessPort {
   checkSelfApproval(input: SelfApprovalInput): AccessDecision;
   /** Drop the grant cache for one guild, or all of them. */
   invalidate(guildId?: GuildId): void;
+  /**
+   * Does this user hold a key in this guild NOW, on their own account - the operator, or a counting
+   * grant to them by name? For a decision recorded earlier, where there is nobody to take roles or
+   * server permissions from. `false` for a key no module declares, except for the operator.
+   */
+  userHolds(guildId: GuildId, permKey: string, userId: string): boolean;
+  /** Every stored row, in any guild, that no longer counts. For the boot warning. */
+  ignoredGrants(): readonly (Grant & { readonly guildId: string })[];
 }
 
 export interface AccessDeps {
@@ -104,6 +129,9 @@ export interface AccessDeps {
   readonly logger: LoggerPort;
   readonly settings: SettingsPort;
   readonly fallbacks: FallbackResolver;
+  /** `DISCORD_OWNER_ID`: the only account whose grants of an operator-granted key count. */
+  readonly operatorId: string;
+  readonly operatorGranted: OperatorGrantedResolver;
   /**
    * Override for "is this user the guild owner?".
    * WHY it is injectable: `AccessSubjectSnapshot` has no owner flag, so the default reads the
@@ -113,7 +141,7 @@ export interface AccessDeps {
 }
 
 export function createAccess(deps: AccessDeps): AccessControl {
-  const { db, clock, settings, fallbacks } = deps;
+  const { db, clock, settings, fallbacks, operatorId, operatorGranted } = deps;
   const logger = deps.logger.child({ component: 'access' });
   const table = db.table(CORE_TABLES.access);
   const cache = new Map<string, readonly Grant[]>();
@@ -132,8 +160,17 @@ export function createAccess(deps: AccessDeps): AccessControl {
     return grants;
   }
 
+  /**
+   * Does this row count? Asked on every READ and not only at `grant`: the rows a server manager
+   * wrote before the key was operator-granted are still in the table, and so is every row written
+   * under a previous `DISCORD_OWNER_ID`.
+   */
+  function isIgnored(g: Grant): boolean {
+    return operatorGranted(g.permKey) && (g.grantedBy !== operatorId || g.subject.kind !== 'user');
+  }
+
   function deny(permKey: string, fallback: Fallback): AccessDecision {
-    return { allowed: false, layer: 'L3-deny', grantableBy: grantableBy(fallback) };
+    return { allowed: false, layer: 'L3-deny', grantableBy: operatorGranted(permKey) ? THE_OPERATOR : grantableBy(fallback) };
   }
 
   function check(guildId: GuildId | null, ref: PermissionRef, subject: AccessSubjectSnapshot): AccessDecision {
@@ -144,14 +181,15 @@ export function createAccess(deps: AccessDeps): AccessControl {
     if (isPublic(ref)) return { allowed: true, layer: 'L2-fallback' };
 
     // L0. One person, named in config. Deliberately above the allow-list so an operator can
-    // always recover a guild whose grants were revoked by mistake.
-    if (subject.isAppOwner) return { allowed: true, layer: 'L0-owner' };
+    // always recover a guild whose grants were revoked by mistake. The id is compared too, for a
+    // caller with no interaction to take the flag from: the build job re-checking who approved.
+    if (subject.isAppOwner || subject.userId === operatorId) return { allowed: true, layer: 'L0-owner' };
 
     // L1. Allow-lists are per guild, so in a DM there is nothing to read - which is the point
     // of the DM branch below, not an oversight.
     if (guildId !== null) {
       for (const g of grantsFor(guildId)) {
-        if (g.permKey !== key) continue;
+        if (g.permKey !== key || isIgnored(g)) continue;
         if (g.subject.kind === 'user' && g.subject.id === subject.userId) {
           return { allowed: true, layer: 'L1-allowlist' };
         }
@@ -245,6 +283,17 @@ export function createAccess(deps: AccessDeps): AccessControl {
       // nothing - and the person who "fixed" access would never learn they had not.
       return Err(errors.notFound('permission', 'Run `/access list` to see the permission keys this bot declares.'));
     }
+    if (operatorGranted(key)) {
+      if (byUserId !== operatorId) {
+        return Err(errors.forbiddenGrant(key, THE_OPERATOR, `Ask ${THE_OPERATOR} to run \`/access grant ${key}\` in this server.`));
+      }
+      if (subject.kind !== 'user') {
+        // Server managers decide who holds a role, so this grant would really be theirs to make.
+        return Err(
+          errors.validation('role', `\`${key}\` cannot be granted to a role, because server managers choose who has it.`, 'Run it again with `user`.'),
+        );
+      }
+    }
     try {
       // `INSERT OR REPLACE`, not an upsert: `checkTableOwnership` reads `DO UPDATE SET` as a
       // reference to a table called `SET` and refuses the statement. Re-granting is meant to
@@ -314,7 +363,25 @@ export function createAccess(deps: AccessDeps): AccessControl {
     },
 
     list(guildId: GuildId): readonly Grant[] {
-      return grantsFor(guildId);
+      return grantsFor(guildId).map((g) => (isIgnored(g) ? { ...g, ignored: true } : g));
+    },
+
+    userHolds(guildId: GuildId, permKey: string, userId: string): boolean {
+      if (userId === operatorId) return true;
+      const ref = refFromKey(permKey);
+      const user = toUserId(userId);
+      return ref.ok && user.ok && check(guildId, ref.value, { userId: user.value, roleIds: [], memberPermissions: 0n, isAppOwner: false }).allowed;
+    },
+
+    ignoredGrants() {
+      const out: (Grant & { readonly guildId: string })[] = [];
+      const rows = db.query<Row>(sql`SELECT DISTINCT guild_id FROM ${table}`);
+      for (const row of rows) {
+        const guildId = toGuildId(textCol(row, 'guild_id') ?? '');
+        if (!guildId.ok) continue;
+        for (const g of grantsFor(guildId.value)) if (isIgnored(g)) out.push({ ...g, ignored: true, guildId: guildId.value });
+      }
+      return out;
     },
 
     invalidate(guildId?: GuildId): void {
@@ -324,12 +391,15 @@ export function createAccess(deps: AccessDeps): AccessControl {
   };
 }
 
+/** The operator, as a bare noun phrase for a denial. */
+const THE_OPERATOR = 'the bot owner';
+
 /** WHY every denial carries one of these: `forbidden` requires `grantableBy`, because a user
  *  who is told only "no" opens a ticket, and a user who is told who to ask does not. */
 function grantableBy(fallback: Fallback): string {
   switch (fallback) {
     case 'app-owner':
-      return 'the bot owner';
+      return THE_OPERATOR;
     case 'guild-admin':
       return 'a server manager';
     case 'everyone':

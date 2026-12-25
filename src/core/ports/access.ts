@@ -24,6 +24,12 @@ export interface Grant {
   readonly subject: GrantSubject;
   readonly grantedBy: string;
   readonly grantedAt: number;
+  /**
+   * True when the row does NOT count: its key is `grantableBy: 'operator'` and the row was not
+   * made by the operator, or names a role. `check` skips it. Listed rather than hidden, so
+   * `/access list` can say why somebody who appears to hold a key cannot use it.
+   */
+  readonly ignored?: boolean;
 }
 
 /** Everything an authorization decision needs about the actor. */
@@ -45,7 +51,10 @@ export interface AccessPort {
    */
   check(guildId: GuildId | null, ref: PermissionRef, subject: AccessSubjectSnapshot): AccessDecision;
 
-  /** Grant a key to a role or a user in one guild. */
+  /**
+   * Grant a key to a role or a user in one guild. A key declared `grantableBy: 'operator'` is
+   * refused unless `byUserId` is the operator and the subject is a user.
+   */
   grant(guildId: GuildId, ref: PermissionRef, subject: GrantSubject, byUserId: UserId): Result<void, AppError>;
 
   /** Revoke one grant. `false` when there was nothing to revoke. */

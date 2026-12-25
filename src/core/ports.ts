@@ -67,7 +67,10 @@ export {
 export type { DiscordPermission } from '#core/permissions';
 export type {
   BuilderGuildAccess,
+  GuildMapping,
   GuildRepoTarget,
+  IgnoredRepoLink,
+  LinkCounts,
   RepoActivity,
   RepoActivityReport,
   RepoKey,

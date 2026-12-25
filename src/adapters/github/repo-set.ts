@@ -46,6 +46,7 @@ import {
   noGuildMapping,
   repoScoped,
   type BuilderGuildAccess,
+  type GuildMapping,
   type RepoActivityReport,
   type RepoRef,
   type RepoScoped,
@@ -79,10 +80,11 @@ export interface GithubRepoSetInput {
   readonly probeRequest?: (repo: GithubRepoConfig) => GithubRequest | undefined;
   /**
    * The repository key a guild is linked to (`repo.target` in `core_settings`, written by
-   * `/repo use`), or null. The composition root passes `repoTargetReader(settings)`; left out,
-   * nothing is mapped and every guild resolves to the default repository.
+   * `/repo use`), or null, or a link that does not count. The composition root passes
+   * `repoTargetReader(settings, ...)`; left out, nothing is mapped and every guild resolves to the
+   * default repository.
    */
-  readonly guildMapping?: (guildId: GuildId) => string | null;
+  readonly guildMapping?: GuildMapping;
   /**
    * What installed modules report about their work per repository (`ModuleHandle.repoActivity`),
    * late-bound because the modules install after this set exists. Left out: nothing reports.

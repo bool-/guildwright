@@ -86,6 +86,9 @@ test('every retry arm holding a failed result consults that result', () => {
   // `adopted the earlier run ...` JOINED THE LIST with the single-use approval token: when the
   // repository refuses the bot's own re-dispatch as a replay, the bot switches the row to the
   // earlier run it found and simply polls again. Nothing failed; there is no error to consult.
+  //
+  // The two about a run ALREADY STARTED joined with the approver re-check: before an approval is
+  // given up on, its run is looked up. Both arms follow a search that worked.
   const bare = [...code.matchAll(/\{\s*kind:\s*'retry',\s*afterMs:\s*cfg\.pollIntervalMs,\s*why:\s*'([^']+)'/gu)].map(
     (m) => m[1] ?? '?',
   );
@@ -97,6 +100,8 @@ test('every retry arm holding a failed result consults that result', () => {
       'adopted the earlier run of this approval; polling',
       'dispatched blind; correlating',
       'dispatched; polling',
+      'dispatched; waiting for the run to be listed',
+      'following the run already started',
       'still building',
       'unknown ending',
       'unknown revision ending',
@@ -110,7 +115,7 @@ test('every retry arm holding a failed result consults that result', () => {
   const routed = [...code.matchAll(/retryAfter\(\s*(\w+)\.error,\s*cfg\.pollIntervalMs/gu)].map((m) => m[1] ?? '?');
   assert.deepEqual(
     routed.sort(),
-    ['bodySha', 'earlier', 'gated', 'open', 'out', 'payer', 'pr', 'report', 'status', 'used'],
-    'every arm holding a failed Result must consult it: gate-file check, daily-cap read, payer, body digest, dispatch, poll, PR lookup, report, replay search, the revision open-PR check',
+    ['bodySha', 'earlier', 'gated', 'open', 'out', 'payer', 'pr', 'report', 'started', 'status', 'used'],
+    'every arm holding a failed Result must consult it: gate-file check, daily-cap read, payer, body digest, dispatch, poll, PR lookup, report, replay search, the search for a run already started, the revision open-PR check',
   );
 });
