@@ -88,7 +88,7 @@ import {
   type CommandSyncStore,
   type DeployableCommand,
 } from '#adapters/discord/client';
-import { attachGuildCommands, createGuildCommands } from '#adapters/discord/guild-commands';
+import { attachGuildCommands, createGuildCommands, globalCommands } from '#adapters/discord/guild-commands';
 import { attachGuildGate, servesGuild } from '#adapters/discord/guild-gate';
 import { attachRouter } from '#adapters/discord/router';
 import { logPreflightWarnings, readTemplateGateFiles, resolveGithubAuth } from '#adapters/github/index';
@@ -905,13 +905,15 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
 
   // --- (10) slash commands, only when the digest changed ---------------------------------
   //
-  // The built-ins, everywhere. Each server's own modules go out from `attachGuildCommands`, and so
-  // does everything for the development server, which is the only one that gets commands there.
+  // The built-ins, everywhere, and what modules offer in direct messages. Each server's own modules
+  // go out from `attachGuildCommands`, and so does everything for a development server; with one set,
+  // nothing is registered globally.
   if (cfg.discord.devGuildId === null) {
-    const builtins: readonly DeployableCommand[] = installedModules.filter((m) => builtinIds.has(m.manifest.id)).flatMap((m) => m.commands);
+    const commandsOf = (builtin: boolean): readonly DeployableCommand[] =>
+      installedModules.filter((m) => builtinIds.has(m.manifest.id) === builtin).flatMap((m) => m.commands);
     const deployed = await deployCommands(
       { put: restPut(client), clientId: cfg.discord.clientId, guildId: null, store: commandStore, logger },
-      builtins,
+      globalCommands(commandsOf(true), commandsOf(false)),
     );
     if (!deployed.ok) {
       // A transport failure. Discord still has whatever was deployed last time, and the bot

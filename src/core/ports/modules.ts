@@ -33,7 +33,7 @@ export interface ModuleSwitchOutcome {
 export interface ModulesPort {
   /** Every module a server can switch, by id. */
   list(guildId: GuildId): readonly SwitchableModule[];
-  /** Always true for a built-in. In a direct message (`null`) only built-ins have commands. */
+  /** Always true for a built-in, and in a direct message (`null`), which no server's switch covers. */
   isOn(guildId: GuildId | null, moduleId: string): boolean;
   /** Save the switch, then send Discord the server's command list - also when nothing changed. */
   set(guildId: GuildId, moduleId: string, on: boolean): Promise<Result<ModuleSwitchOutcome, AppError>>;

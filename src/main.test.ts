@@ -127,10 +127,10 @@ test('the composition root wires DISCORD_ALLOWED_GUILD_IDS into the router, the 
 });
 
 /** Read off the source for the same reason. */
-test('the composition root gives each server its own modules, and registers only built-ins globally', () => {
+test('the composition root gives each server its own modules, and registers a module globally for direct messages only', () => {
   const code = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
   assert.match(code, /moduleIsOn: \(guildId, moduleId\) => switches\.isOn\(guildId, moduleId\)/u, 'the router must refuse a module that is off');
   assert.match(code, /\n {4}modules: switches,\n/u, 'and /modules must flip the switch the router reads');
   assert.ok(code.indexOf('attachGuildCommands(client, {') < code.indexOf('await login('), 'the servers arrive with ClientReady, so the listener comes first');
-  assert.match(code, /guildId: null, store: commandStore, logger \},\n {6}builtins,/u, 'a module sent globally would be in every server');
+  assert.match(code, /guildId: null, store: commandStore, logger \},\n {6}globalCommands\(commandsOf\(true\), commandsOf\(false\)\),/u, 'a module sent globally would be in every server');
 });

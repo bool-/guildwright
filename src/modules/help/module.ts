@@ -29,10 +29,14 @@ import { limit } from '#core/ratelimit';
 import { describeBuild, describeGithubAuthSet, type CatalogHealth, type CatalogPort, type VersionPort } from '#core/ports';
 import type { View } from '#core/view';
 
-/** Only what works where it was asked: a module that is off in this server is left out. */
-function helpView(catalog: CatalogPort, isOn: (moduleId: string) => boolean): View {
+/**
+ * Only what works where it was asked: a module that is off in this server is left out, and so, in a
+ * direct message, is a command that needs a server.
+ */
+function helpView(catalog: CatalogPort, isOn: (moduleId: string) => boolean, inDm = false): View {
   const byModule = new Map<string, string[]>();
   for (const c of catalog.commands()) {
+    if (c.surface === (inDm ? 'guild' : 'dm')) continue;
     const list = byModule.get(c.moduleId) ?? [];
     list.push(c.name);
     byModule.set(c.moduleId, list);
@@ -42,7 +46,7 @@ function helpView(catalog: CatalogPort, isOn: (moduleId: string) => boolean): Vi
     ephemeral: true,
     nodes: [
       { kind: 'heading', text: 'Commands', icon: 'info' },
-      ...catalog.modules().filter((m) => m.quarantineReason !== null || isOn(m.id)).map((m) => {
+      ...catalog.modules().filter((m) => m.quarantineReason !== null || (isOn(m.id) && (!inDm || byModule.has(m.id)))).map((m) => {
         // One inline-code span per command, with the slash, so each can be read and copied.
         const commands = (byModule.get(m.id) ?? []).map((name) => mdInlineCode(`/${name}`));
         // A disabled module says why in user terms instead of showing its placeholder summary.
@@ -112,7 +116,7 @@ export default defineModule({
         needs: [],
         ack: 'defer-ephemeral',
         async handle(inv) {
-          return { kind: 'view', view: helpView(ctx.ports.catalog, (id) => ctx.ports.modules.isOn(inv.space.guildId, id)) };
+          return { kind: 'view', view: helpView(ctx.ports.catalog, (id) => ctx.ports.modules.isOn(inv.space.guildId, id), inv.space.guildId === null) };
         },
       },
       {

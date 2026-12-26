@@ -17,8 +17,9 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
   bot is already in.
 - **BREAKING: after that, a module you add is off everywhere** until somebody runs `/modules on`, and
   a server the bot joins starts with only the built-in commands.
-- **BREAKING: your modules' commands no longer work in direct messages.** They are registered per
-  server, which Discord does not offer there. The built-in ones still do.
+- **Commands that work in direct messages still do**, for anybody who shares a server with the bot. A
+  direct message belongs to no server, so no server's switch applies there. `/help` in one lists only
+  the commands that work there.
 - A module that is off answers nothing in that server: no command, button, menu, form or message
   prefix. Its data is kept, and its jobs and event subscribers still run. `/help` leaves it out.
 - With `DISCORD_DEV_GUILD_ID` set, only the built-in commands are limited to that server.

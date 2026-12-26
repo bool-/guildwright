@@ -88,16 +88,21 @@ test('describeGithubAuthSet: a one-repository set reads EXACTLY as the single-re
   assert.equal(describeGithubAuthSet([]), 'GitHub: auth not checked yet');
 });
 
-test('/help leaves out a module that is off in the server it is asked in', async () => {
+test('/help lists what works where it is asked: what is on in a server, and what a direct message can run', async () => {
   const module = (id: string) => ({ id, summary: id, capabilities: [], quarantineReason: null });
+  const command = (id: string, surface: 'guild' | 'both') => ({ moduleId: id, name: id, description: id, surface, permission: '@core.public' });
   const guildId = toGuildId('100000000000000001');
   assert.ok(guildId.ok);
   if (!guildId.ok) return;
   const installed = helpModule.install({
     ports: {
-      catalog: { ...fakeCatalog(), modules: () => [module('ping'), module('calc'), module('tags')] },
+      catalog: {
+        ...fakeCatalog(),
+        modules: () => [module('ping'), module('calc'), module('tags')],
+        commands: () => [command('ping', 'both'), command('calc', 'both'), command('tags', 'guild')],
+      },
       version: fakeVersion(),
-      modules: { ...fakeModules(), isOn: (g, id) => id === 'ping' || (g === guildId.value && id === 'calc') },
+      modules: { ...fakeModules(), isOn: (g, id) => g === null || id !== 'calc' },
     },
     rawConfig: {},
     bus: createEventBus(() => undefined),
@@ -110,6 +115,6 @@ test('/help leaves out a module that is off in the server it is asked in', async
     const out = await help.handle({ space: { guildId: g } } as unknown as Invocation);
     return out.kind === 'view' ? out.view.nodes.flatMap((n) => (n.kind === 'field' ? [n.name] : [])) : [];
   };
-  assert.deepEqual(await shown(guildId.value), ['ping', 'calc']);
-  assert.deepEqual(await shown(null), ['ping'], 'a server\'s commands do not exist in a direct message');
+  assert.deepEqual(await shown(guildId.value), ['ping', 'tags']);
+  assert.deepEqual(await shown(null), ['ping', 'calc'], 'calc is off in that server, but no server\'s switch covers a direct message');
 });

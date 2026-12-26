@@ -73,7 +73,7 @@ test('built-ins are always on, are not listed and cannot be switched', async () 
   const s = rig().boot();
   strictEqual(s.isOn(LATER, 'help'), true);
   strictEqual(s.isOn(null, 'help'), true);
-  strictEqual(s.isOn(null, 'calc'), false, 'a server\'s commands do not exist in a direct message');
+  strictEqual(s.isOn(null, 'calc'), true, 'a direct message belongs to no server, so no switch applies');
   ok(!s.list(LATER).some((m) => m.id === 'help'));
   ok(!(await s.set(LATER, 'help', false)).ok);
 });

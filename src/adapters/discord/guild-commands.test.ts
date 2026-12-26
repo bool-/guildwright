@@ -3,10 +3,10 @@
 import { deepStrictEqual, ok, strictEqual } from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { Events, type Client } from 'discord.js';
+import { Events, InteractionContextType, type Client } from 'discord.js';
 import { toGuildId, type GuildId } from '#core/ids';
-import { memoryCommandSyncStore, type DeployableCommand } from '#adapters/discord/client';
-import { attachGuildCommands, createGuildCommands } from '#adapters/discord/guild-commands';
+import { buildCommandPayloads, memoryCommandSyncStore, type DeployableCommand } from '#adapters/discord/client';
+import { attachGuildCommands, createGuildCommands, globalCommands } from '#adapters/discord/guild-commands';
 import { fakeRecordingLogger } from '#testing/fakes';
 
 function guild(raw: string): GuildId {
@@ -108,4 +108,15 @@ test('at startup every served server is synced after onReady; a new one is synce
 
   attached.detach();
   strictEqual(emitter.listenerCount(Events.ClientReady) + emitter.listenerCount(Events.GuildCreate), 0);
+});
+
+test('a module command is global for direct messages only, and one that needs a server is not global at all', () => {
+  const built = buildCommandPayloads(
+    globalCommands([command('ping')], [command('calc'), { ...command('tag'), surface: 'guild' }]),
+  );
+  ok(built.ok);
+  deepStrictEqual(built.value.map((c) => [c.name, c.contexts]), [
+    ['ping', [InteractionContextType.Guild, InteractionContextType.BotDM]],
+    ['calc', [InteractionContextType.BotDM]],
+  ]);
 });

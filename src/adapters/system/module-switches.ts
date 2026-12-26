@@ -58,7 +58,7 @@ export function createModuleSwitches(deps: ModuleSwitchesDeps): ModuleSwitches {
     },
 
     isOn(guildId, moduleId) {
-      return isBuiltin(moduleId) || (guildId !== null && onIn(guildId).includes(moduleId));
+      return guildId === null || isBuiltin(moduleId) || onIn(guildId).includes(moduleId);
     },
 
     async set(guildId, moduleId, on) {

@@ -721,6 +721,9 @@ server.
   later starts with only the built-in commands, which are always on.
 - Every server chooses from the same list, and a change to a module reaches every server that has
   it on.
+- **Direct messages are not covered.** They belong to no server, so a command that works in direct
+  messages works there for anybody who shares a server with the bot, whatever that server has on. To
+  prevent it, give the command `surface: 'guild'`.
 - **This is a switch, not a wall.** A module that is off still runs inside the bot's process.
 
 ### The three `/access` commands
@@ -1315,8 +1318,7 @@ id. Add it, restart, and invite the bot again if it left.
 
 **A command from one of your modules does not appear in a server.**
 Every module is switched per server, and a module you add later starts off everywhere. Run
-`/modules list` in that server, then `/modules on module:<name>`. These commands do not exist in
-direct messages.
+`/modules list` in that server, then `/modules on module:<name>`.
 
 **`/request new` does not appear in the command list.**
 Commands deployed globally can take up to an hour to propagate. Set `DISCORD_DEV_GUILD_ID` to your
