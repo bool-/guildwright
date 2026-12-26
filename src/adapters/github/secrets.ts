@@ -34,6 +34,7 @@
  * body has a path to Discord.
  */
 
+import type { UserEnvironments } from '#adapters/system/user-environments';
 import sodium from 'libsodium-wrappers';
 import type { Octokit } from 'octokit';
 import { z } from 'zod';
@@ -43,7 +44,7 @@ import { redactSecrets } from '#core/text';
 import type { Secret } from '#core/config';
 import type { ClockPort, LoggerPort } from '#core/ports';
 import { parseBuildModel, type BuildModel } from '#core/models';
-import { DEFAULT_MODEL_VARIABLE, type EnvironmentListing, type EnvironmentName, type SecretName, type SecretsPort } from '#core/ports/secrets';
+import { USER_ENVIRONMENT_PREFIX, DEFAULT_MODEL_VARIABLE, type EnvironmentListing, type EnvironmentName, type SecretName, type SecretsPort } from '#core/ports/secrets';
 import { mapGithubError, readGithubFailure, type GithubRepo } from '#adapters/github/client';
 
 // ---------------------------------------------------------------------------------------
@@ -244,6 +245,7 @@ export function createGithubSecrets(input: {
   readonly repo: GithubRepo;
   readonly clock: ClockPort;
   readonly logger: LoggerPort;
+  readonly userEnvironments: UserEnvironments;
 }): SecretsPort {
   const { octokit, clock } = input;
   const { owner, repo } = input.repo;
@@ -324,7 +326,26 @@ export function createGithubSecrets(input: {
     }
   }
 
+  /** `name` is a plain string for `deleteOldEnvironment`, whose name is no `EnvironmentName`. */
+  async function deleteNamed(name: string, operation: string): Promise<Result<boolean, AppError>> {
+    try {
+      await octokit.request('DELETE /repos/{owner}/{repo}/environments/{environment_name}', {
+        owner,
+        repo,
+        environment_name: name,
+      });
+      return Ok(true);
+    } catch (cause: unknown) {
+      // `/credentials clear` on a user who never stored anything is a NORMAL request with a
+      // normal answer, and it is also the rollback path for a half-finished `/credentials
+      // set`. Neither may report "ask an admin to check the token repository access".
+      return absentOrFailure(false, cause, operation);
+    }
+  }
+
   return {
+    environmentFor: (userId) => input.userEnvironments.nameFor(userId),
+
     async ensureEnvironment(name): Promise<Result<void, AppError>> {
       try {
         // Idempotent by GitHub's own contract: this is create-OR-UPDATE, and it answers 200
@@ -362,7 +383,7 @@ export function createGithubSecrets(input: {
           encrypted_value: encryptedValue,
           key_id: key.value.keyId,
         });
-        // The environment name is a Discord user id, which is not a secret; the VALUE is not
+        // The environment name is a random label, which is not a secret; the VALUE is not
         // here and never will be. This line is what makes "did the bot write it?" answerable
         // without anybody reaching for the credential.
         log.info('stored a credential', { environment: env, secret: name });
@@ -449,24 +470,18 @@ export function createGithubSecrets(input: {
     },
 
     async deleteEnvironment(name): Promise<Result<boolean, AppError>> {
-      try {
-        await octokit.request('DELETE /repos/{owner}/{repo}/environments/{environment_name}', {
-          owner,
-          repo,
-          environment_name: name,
-        });
-        // This is the "forget me" path: deleting the environment takes every secret in it with
-        // it, which is the only removal that is complete rather than name-by-name.
-        forgetKey(name);
-        log.info('deleted an environment', { environment: name });
-        return Ok(true);
-      } catch (cause: unknown) {
-        forgetKey(name);
-        // `/credentials clear` on a user who never stored anything is a NORMAL request with a
-        // normal answer, and it is also the rollback path for a half-finished `/credentials
-        // set`. Neither may report "ask an admin to check the token repository access".
-        return absentOrFailure(false, cause, 'secrets.deleteEnvironment');
-      }
+      // This is the "forget me" path: deleting the environment takes every secret in it with
+      // it, which is the only removal that is complete rather than name-by-name.
+      const deleted = await deleteNamed(name, 'secrets.deleteEnvironment');
+      forgetKey(name);
+      if (deleted.ok && deleted.value) log.info('deleted an environment', { environment: name });
+      return deleted;
+    },
+
+    async deleteOldEnvironment(userId): Promise<Result<boolean, AppError>> {
+      const deleted = await deleteNamed(`${USER_ENVIRONMENT_PREFIX}${userId}`, 'secrets.deleteOldEnvironment');
+      if (deleted.ok && deleted.value) log.info('deleted an environment named after a Discord id', {});
+      return deleted;
     },
   };
 }

@@ -18,6 +18,7 @@
  * Nothing here reaches the network: the real client is driven through an injected transport.
  */
 
+import { toUserId } from '#core/ids';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +35,7 @@ import { createGithubClient } from '#adapters/github/client';
 import { operatorMessage, userMessage, type AppError } from '#core/errors';
 import { secret } from '#core/config';
 import { toEnvironmentName, type EnvironmentName } from '#core/ports/secrets';
-import { fakeClock, fakeLogger, fakeRecordingLogger } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger, fakeRecordingLogger } from '#testing/fakes';
 import { stubFetch, type RecordedRequest, type StubResponse } from '#testing/http';
 
 const TOKEN = `ghp_${'D'.repeat(36)}`;
@@ -84,7 +85,7 @@ function env(name: string): EnvironmentName {
   return parsed.value;
 }
 
-const USER_ENV = env('user-123456789012345678');
+const USER_ENV = env('user-0123456789abcdef0123456789abcdef');
 
 // ---------------------------------------------------------------------------------------
 // Harness
@@ -117,6 +118,7 @@ function harness(responder: (req: RecordedRequest, callIndex: number) => StubRes
   const octokit = createGithubClient({ token: secret(TOKEN), logger: fakeLogger(), fetch: stub.fetch });
   const port = createGithubSecrets({
     octokit,
+    userEnvironments: { nameFor: fakeEnvironmentName },
     repo: { owner: 'o', repo: 'r' },
     clock,
     logger: fakeLogger(),
@@ -134,7 +136,7 @@ function happy(kp: Keypair, over?: (req: RecordedRequest) => StubResponse | null
     }
     if (req.method === 'DELETE') return { status: 204 };
     if (req.method === 'PUT' && req.url.includes('/secrets/')) return { status: 201, body: {} };
-    if (req.method === 'PUT') return { status: 200, body: { name: 'user-123456789012345678' } };
+    if (req.method === 'PUT') return { status: 200, body: { name: 'user-0123456789abcdef0123456789abcdef' } };
     if (req.url.endsWith('/secrets')) {
       return { status: 200, body: { total_count: 1, secrets: [{ name: 'ANTHROPIC_API_KEY' }] } };
     }
@@ -231,7 +233,7 @@ test('the write goes to this environment and this secret name', async () => {
   const write = stub.requests.find((r) => r.method === 'PUT');
   assert.ok(write !== undefined);
   assert.ok(
-    write.url.endsWith('/repos/o/r/environments/user-123456789012345678/secrets/CLAUDE_CODE_OAUTH_TOKEN'),
+    write.url.endsWith('/repos/o/r/environments/user-0123456789abcdef0123456789abcdef/secrets/CLAUDE_CODE_OAUTH_TOKEN'),
     `unexpected write url: ${write.url}`,
   );
 });
@@ -285,7 +287,7 @@ test('each environment gets its own key, never another environment’s', async (
 
   const keyReads = stub.requests.filter((r) => r.url.endsWith('/secrets/public-key'));
   assert.equal(keyReads.length, 2, 'the cache must be keyed by environment');
-  assert.ok(keyReads[0]?.url.includes('/environments/user-123456789012345678/'));
+  assert.ok(keyReads[0]?.url.includes('/environments/user-0123456789abcdef0123456789abcdef/'));
   assert.ok(keyReads[1]?.url.includes('/environments/ai-agent/'));
 });
 
@@ -337,7 +339,7 @@ test('ensureEnvironment is a create-or-update that sends no protection rules', a
   const puts = stub.requests.filter((r) => r.method === 'PUT');
   assert.equal(puts.length, 2);
   for (const p of puts) {
-    assert.ok(p.url.endsWith('/repos/o/r/environments/user-123456789012345678'), `unexpected url: ${p.url}`);
+    assert.ok(p.url.endsWith('/repos/o/r/environments/user-0123456789abcdef0123456789abcdef'), `unexpected url: ${p.url}`);
     // An empty body here would RESET reviewers, wait timers and branch policies an operator
     // configured by hand, so the request must carry none of those fields.
     const body = p.body ?? '';
@@ -514,8 +516,8 @@ test('remove and deleteEnvironment hit the right routes', async () => {
 
   const deletes = stub.requests.filter((r) => r.method === 'DELETE').map((r) => r.url);
   assert.equal(deletes.length, 2);
-  assert.ok(deletes[0]?.endsWith('/environments/user-123456789012345678/secrets/ANTHROPIC_API_KEY'));
-  assert.ok(deletes[1]?.endsWith('/environments/user-123456789012345678'));
+  assert.ok(deletes[0]?.endsWith('/environments/user-0123456789abcdef0123456789abcdef/secrets/ANTHROPIC_API_KEY'));
+  assert.ok(deletes[1]?.endsWith('/environments/user-0123456789abcdef0123456789abcdef'));
 });
 
 test('a malformed public key fails loudly instead of writing an undecryptable secret', async () => {
@@ -548,7 +550,7 @@ function githubError(status: number, headers: Readonly<Record<string, string>> =
     status,
     request: {
       method: 'PUT',
-      url: 'https://api.github.com/repos/o/r/environments/user-123456789012345678/secrets/ANTHROPIC_API_KEY',
+      url: 'https://api.github.com/repos/o/r/environments/user-0123456789abcdef0123456789abcdef/secrets/ANTHROPIC_API_KEY',
       headers: { authorization: `token ${TOKEN}` },
     },
     response: {
@@ -681,6 +683,7 @@ test('no LOG LINE this adapter writes contains the credential', async () => {
     repo: { owner: 'o', repo: 'r' },
     clock,
     logger,
+    userEnvironments: { nameFor: fakeEnvironmentName },
   });
 
   await port.ensureEnvironment(USER_ENV);
@@ -694,7 +697,7 @@ test('no LOG LINE this adapter writes contains the credential', async () => {
   assert.deepEqual(traces(text, TOKEN), [], `the bot token reached a log line: ${text}`);
   // And the lines are still USEFUL: the environment and the secret NAME are not secrets, and
   // they are what makes "did the bot write it?" answerable at all.
-  assert.ok(text.includes('user-123456789012345678'), 'the environment name must still be logged');
+  assert.ok(text.includes('user-0123456789abcdef0123456789abcdef'), 'the environment name must still be logged');
   assert.ok(text.includes('ANTHROPIC_API_KEY'), 'and so must the secret name');
 });
 
@@ -714,12 +717,29 @@ test('reveal() is called exactly once in this adapter', async () => {
   );
 });
 
+test('deleteOldEnvironment deletes the one named after the Discord id, and only that one', async () => {
+  const id = toUserId('123456789012345678');
+  assert.ok(id.ok);
+  if (!id.ok) return;
+
+  const there = harness(() => ({ status: 204 }));
+  assert.deepEqual(await there.port.deleteOldEnvironment(id.value), { ok: true, value: true });
+  assert.deepEqual(
+    there.stub.requests.map((r) => `${r.method} ${new URL(r.url).pathname}`),
+    ['DELETE /repos/o/r/environments/user-123456789012345678'],
+  );
+
+  // The ordinary answer after everybody has moved: 404, and the listing proves it means "absent".
+  const gone = harness((req) => (req.method === 'DELETE' ? { status: 404, body: {} } : { status: 200, body: { environments: [] } }));
+  assert.deepEqual(await gone.port.deleteOldEnvironment(id.value), { ok: true, value: false });
+});
+
 test('the port object exposes no read path at run time either', async () => {
   const kp = await keypair();
   const { port } = harness(happy(kp));
   assert.deepEqual(
     Object.keys(port).sort(),
-    ['defaultModel', 'deleteEnvironment', 'ensureEnvironment', 'list', 'put', 'remove', 'setDefaultModel'],
+    ['defaultModel', 'deleteEnvironment', 'deleteOldEnvironment', 'ensureEnvironment', 'environmentFor', 'list', 'put', 'remove', 'setDefaultModel'],
     'a `get` here would be a credential oracle for every module holding the capability',
   );
 });

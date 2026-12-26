@@ -23,10 +23,10 @@ import { test } from 'node:test';
 import { githubRepoSet, secret, type GithubRepoConfig } from '#core/config';
 import type { AppError } from '#core/errors';
 import { Ok } from '#core/result';
-import { userEnvironmentName, type RepoRef } from '#core/ports';
+import { type RepoRef } from '#core/ports';
 import { createRepoSet } from '#core/ports/repos';
 import { toUserId } from '#core/ids';
-import { fakeClock, fakeLogger } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger } from '#testing/fakes';
 import { stubFetch, type RecordedRequest, type StubResponse } from '#testing/http';
 import { engineReference, fakeGithub, githubError, SHA_A, type FakeGithub } from '#testing/fixtures/github-fake';
 import { createGithubRepoSet, type GithubRepoSet, type GithubRepoSetInput } from '#adapters/github/repo-set';
@@ -112,6 +112,7 @@ function input(
     clock: fakeClock(),
     logger: fakeLogger(),
     approvalHmacKey: secret(HMAC_KEY),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     allowPublicTargetRepo: false,
     builder: null,
     engineVersion: '2.1.0-test',
@@ -142,9 +143,8 @@ function paths(t: ReturnType<typeof stubFetch>, pattern: RegExp): readonly strin
 const userEnv = (() => {
   const id = toUserId('123456789012345678');
   if (!id.ok) throw new Error('fixture');
-  const env = userEnvironmentName(id.value);
-  if (!env.ok) throw new Error('fixture');
-  return env.value;
+  const env = fakeEnvironmentName(id.value);
+  return env;
 })();
 
 // ---------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@
  *    `ready`, because the containment gate and the gate-file cache are per adapter.
  */
 
+import type { UserEnvironments } from '#adapters/system/user-environments';
 import { Err, Ok, type Result } from '#core/result';
 import type { AppError } from '#core/errors';
 import type { GithubRepoConfig, Secret } from '#core/config';
@@ -71,6 +72,7 @@ export interface GithubRepoSetInput {
   readonly allowPublicTargetRepo: boolean;
   /** As for `createGithubAdapter`: the build-path probes run only when the builder loads. */
   readonly builder: { readonly requireOwnCredentials: boolean } | null;
+  readonly userEnvironments: UserEnvironments;
   readonly engineVersion: string;
   /** The gate files' expected digests for one repository (its workflow file name is per repository). */
   readonly gateReference: (repo: GithubRepoConfig) => Result<readonly GateFile[], AppError>;
@@ -188,6 +190,7 @@ export async function createGithubRepoSet(input: GithubRepoSetInput): Promise<Re
         ref: config.ref,
         allowPublicTargetRepo: input.allowPublicTargetRepo,
         builder: input.builder,
+        userEnvironments: input.userEnvironments,
         engineVersion: input.engineVersion,
         gateReference: input.gateReference(config),
         names: config.names,

@@ -76,7 +76,7 @@ WHERE THE KEY MUST LIVE
 APPROVAL_HMAC_KEY must be a REPOSITORY secret, not an environment secret.
 
 This gate runs inside whichever environment `environment_name` selected, and
-that is now `user-<discord-id>` for anyone who brought their own Anthropic
+that is a per-user environment for anyone who brought their own Anthropic
 credentials. An environment secret is visible only inside its own environment,
 so a key stored only in `ai-agent` resolves to the empty string in every
 bring-your-own-credentials run -- and this script would then reject every one of

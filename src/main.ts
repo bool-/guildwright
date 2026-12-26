@@ -98,6 +98,7 @@ import { systemClock } from '#adapters/system/clock';
 import { createJobSystem } from '#adapters/system/jobs';
 import { createLogger } from '#adapters/system/logger';
 import { createRateGate } from '#adapters/system/ratelimit';
+import { createUserEnvironments } from '#adapters/system/user-environments';
 import { createSettings } from '#adapters/system/settings';
 import { warnIgnoredRows } from '#adapters/system/ignored-rows';
 import { checkZodSingleCopy, enginePackageRoot, readBuildInfo, readRepoManifest } from '#adapters/system/version';
@@ -580,6 +581,7 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     builder: discovery.value.discovered.some((m) => m.descriptor.manifest.id === 'builder')
       ? { requireOwnCredentials: builderRequiresOwnCredentials(cfg.modules) }
       : null,
+    userEnvironments: createUserEnvironments({ db: coreDb, clock }),
     engineVersion: build.engine.version,
     // PER REPOSITORY: each repository's ref and workflow are bound in its own adapter - every
     // dispatch runs them, the daily cap counts them, and its preflight and gate-file check

@@ -12,6 +12,7 @@
  *   4. Its ending turns on whether the run PUSHED, because the PR existed before the run did.
  */
 
+import { fakeEnvironmentName } from '#testing/fakes';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
@@ -530,7 +531,7 @@ test('a revision by a requester with no credentials asks for a NEW sponsor, neve
   try {
     const { id } = seedOpened(h);
     h.builds.pr = openPr();
-    h.builds.environments.delete(`user-${REQUESTER}`);
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
     assert.equal((await revise(h, id)).kind, 'view', 'filed, not refused');
     const row = h.repo.get(id);
     assert.equal(row?.state, 'awaiting_approval');

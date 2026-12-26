@@ -678,15 +678,6 @@ const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/u;
 const SHA_RE = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/u;
 /** Deliberately narrow: no spaces, no quotes, no `$`, no backticks, no `;`. */
 const HANDLE_RE = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/u;
-/**
- * A Discord snowflake, spelled the same way `#core/ids` spells it.
- *
- * WHY NOT `toUserId`: every constructor in this section THROWS on a shape mismatch, because
- * the caller minted the value itself. `toUserId` returns a `Result`, and a `Result` here is an
- * invitation to write a fallback - and the fallback would be the shared environment, i.e.
- * somebody else's money. `text.test.ts` asserts the two spellings still agree.
- */
-const SNOWFLAKE_RE = /^\d{17,20}$/u;
 
 /**
  * The ONLY constructors for a string-shaped workflow input.
@@ -725,34 +716,11 @@ export function agentBranchName(requestId: string): string {
 export const SHARED_BUILD_ENVIRONMENT = 'ai-agent';
 
 /**
- * THE one place a build environment name is built. Three things must agree on it:
+ * Is `value` the shared environment, or a name the bot mints for one person?
  *
- *   1. the `environment_name` dispatch input, which the workflow uses as
- *      `environment: ${{ inputs.environment_name }}`;
- *   2. `.github/workflows/agent-implement-request.yml`, which re-validates the shape in shell
- *      and fails closed on anything else;
- *   3. the credential pre-flight in the builder, which asks GitHub which secrets that
- *      environment actually holds before spending a run on it.
- *
- * WHY IT TAKES `null` RATHER THAN HAVING TWO FUNCTIONS: "which environment pays" is one
- * decision with two outcomes, and splitting it into `sharedEnvironment()` and
- * `userEnvironment(id)` is how a caller ends up defaulting to the shared one in a branch
- * nobody reviewed. `null` means "nobody brought credentials", and it has to be written down.
- *
- * WHY A DISCORD USER ID AND NOT A GITHUB LOGIN: the credential belongs to the person who
- * clicked, and the bot only ever knows them by snowflake. It is also why the shape is
- * digits-only - there is no separator, no dot and no slash for a path segment to trip over.
- */
-export function buildEnvironmentName(discordUserId: string | null): string {
-  if (discordUserId === null) return SHARED_BUILD_ENVIRONMENT;
-  if (!SNOWFLAKE_RE.test(discordUserId)) {
-    throw new TypeError('buildEnvironmentName: value is not a Discord user id');
-  }
-  return `user-${discordUserId}`;
-}
-
-/**
- * Is `value` a name `buildEnvironmentName` could have produced?
+ * A person's environment is `user-` plus 32 random hex characters (`EnvironmentName` in
+ * `#core/ports/secrets`). It is random because names are public on a public repository; who it
+ * belongs to is known only to the bot's database.
  *
  * WHY IT EXISTS SEPARATELY: the value crosses two trust boundaries where it arrives as a bare
  * string - into `BuildsPort.environmentCredentials`, where it becomes a REST path segment, and
@@ -760,13 +728,11 @@ export function buildEnvironmentName(discordUserId: string | null): string {
  * rather than assume, and both must re-validate against the SAME definition or the bot and the
  * workflow can disagree about which environments are legal.
  *
- * It reuses `SNOWFLAKE_RE` rather than restating the pattern: a second copy of "17 to 20
- * digits" is a second thing to forget when the shape moves.
+ * `user-<discord id>`, the shape before 4.0.0-beta.2, is refused: its length alone rules it out.
  */
 export function isBuildEnvironmentName(value: string): boolean {
   if (value === SHARED_BUILD_ENVIRONMENT) return true;
-  const prefix = 'user-';
-  return value.startsWith(prefix) && SNOWFLAKE_RE.test(value.slice(prefix.length));
+  return /^user-[0-9a-f]{32}$/u.test(value);
 }
 
 export const actionsToken = {
@@ -804,7 +770,8 @@ export const actionsToken = {
   /**
    * The GitHub environment that pays for this build.
    *
-   * `null` selects the shared operator environment; a Discord user id selects that user's own.
+   * Takes the name from `BuildsPort.environmentFor`, or `SHARED_BUILD_ENVIRONMENT`, and throws on
+   * anything else, so a Discord id cannot be dispatched by mistake.
    *
    * IT MUST STAY A NON-SECRET INPUT, and that is not a stylistic preference. A live probe
    * showed `workflow_dispatch` inputs printed verbatim in the run title, in the REST API and in
@@ -813,8 +780,11 @@ export const actionsToken = {
    * ever become a dispatch input; what protects this one from being FORGED is the approval MAC,
    * which binds the environment name into the signed tuple (see `BuildsPort.signApproval`).
    */
-  buildEnvironment(discordUserId: string | null): ActionsToken {
-    return { [AT]: buildEnvironmentName(discordUserId) };
+  buildEnvironment(environmentName: string): ActionsToken {
+    if (!isBuildEnvironmentName(environmentName)) {
+      throw new TypeError('actionsToken.buildEnvironment: not a build environment name');
+    }
+    return { [AT]: environmentName };
   },
   /**
    * WHY it takes a NUMBER: the branch name is constructed here rather than accepted, so no

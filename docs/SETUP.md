@@ -231,7 +231,7 @@ every group's repository on every group's machine.
    | Pull requests | Read | find the pull request the agent opened |
    | Contents | Read | resolve `GITHUB_REF` at boot, and read the three gate files at the dispatch ref before every build. **Read only, never write**: the bot must not be able to push |
    | Environments | Read and write | check which environment can pay before spending anything, and store each user's own credential and default model (`/credentials set`, `/credentials model`) |
-   | Administration | Read and write | *create* a user's `user-<discord id>` environment. GitHub gates environment creation on Administration, not on Environments |
+   | Administration | Read and write | *create* a user's `user-<random label>` environment. GitHub gates environment creation on Administration, not on Environments |
    | Secrets | Read | check at boot that the `APPROVAL_HMAC_KEY` repository secret exists (names and dates only; a secret's value can never be read) |
    | Variables | Read | compare `AGENT_DAILY_RUN_CAP` with the bot's own cap and report drift in `/status` |
 
@@ -295,7 +295,7 @@ afternoon later.
   enough, and is required.
 - **Environments** governs *environment* secrets, `/repos/{owner}/{repo}/environments/{name}/secrets/*`.
   Every Anthropic credential the bot stores is one of those, in the requester's own
-  `user-<discord id>` environment. Granting `Secrets: write` and trying `/credentials set` again
+  `user-<random label>` environment. Granting `Secrets: write` and trying `/credentials set` again
   gets you the identical 403.
 - **Administration** creates an environment in the first place. `PUT /repos/…/environments/{name}`
   is the first call `/credentials set` makes, so a grant with Environments but not
@@ -321,7 +321,7 @@ Add it under **Settings → Secrets and variables → Actions → *Repository* s
 `APPROVAL_HMAC_KEY`, and put the **same value** in `.env` (section 6).
 
 **Not** an environment secret. The approval gate runs inside whichever environment the build
-selected, and once anyone brings their own credentials that is `user-<discord-id>`, not
+selected, and once anyone brings their own credentials that is `user-<random label>`, not
 `ai-agent`. A key stored only on an environment resolves to an empty string in every other run,
 and the gate then rejects them all with a key-length error that has nothing to do with the
 approval. A repository secret resolves in all of them.
@@ -346,7 +346,7 @@ agent step, and the run report says `failed_step: agent`.
 - the shared `ai-agent` environment is **unreachable from a user request** — the Approve click
   refuses while nobody can pay, and the dispatch checks again, so a credential cleared in between
   still cannot reach it;
-- you create **no** environment by hand: each `user-<discord id>` environment is created by the
+- you create **no** environment by hand: each `user-<random label>` environment is created by the
   bot the first time that person runs `/credentials set`.
 
 Set a credential on `ai-agent` in exactly one case: you run a private server, you want to fund
@@ -755,10 +755,14 @@ working day is usually a mistake — an approver is a human in another timezone.
 Every reply is ephemeral.
 
 **The bot stores neither credential.** It is sealed to GitHub's public key in memory and written
-straight into a per-user GitHub environment named `user-<your discord id>`, which is *write-only*
+straight into a per-user GitHub environment, which is *write-only*
 — there is no REST endpoint that returns a stored secret, so there is nothing in the bot's
 database to leak. It is a **modal**, not a command option, so the value never enters a channel or
 anybody's scrollback.
+
+**The environment's name is random**, such as `user-3f9c…`, and only the bot's database knows whose it
+is. Anybody who can read the repository can list environment names, and every build log prints one, so
+it must not carry a Discord id.
 
 Be honest with your requesters about one thing, which the modal also says: anyone with admin on
 the module repository can, in effect, read an environment's secrets by writing a workflow step
@@ -1002,7 +1006,9 @@ refusal to start begins `guildwright cannot start:`.
 ### Backing it up — do not use `cp`
 
 The database (`DATABASE_PATH`, default `./data/bot.sqlite`) holds approval state, the job queue,
-the per-guild permission grants and the audit log. Back it up with SQLite's own backup command,
+the per-guild permission grants, the audit log, and which GitHub environment belongs to whom. If you
+lose it, the stored credentials stay on GitHub but the bot no longer knows whose they are: everybody
+runs `/credentials set` again, and you delete the leftover `user-…` environments. Back it up with SQLite's own backup command,
 against the **running** bot:
 
 ```bash
@@ -1445,7 +1451,7 @@ in a server. The approval card names the model, so an approver and a sponsor see
 click, and the approval covers that model only. On Sonnet a small feature is usually well under a
 dollar; a large one with a lot of exploration can be a few. Bounded by `--max-turns 150` and the
 30-minute job timeout. **Who pays is decided by `modules.builder.requireOwnCredentials`**
-(section 5c), which defaults to `true`: the run uses the requester's own `user-<discord-id>`
+(section 5c), which defaults to `true`: the run uses the requester's own
 environment.
 
 > **The Actions minutes above do *not* follow the credential.** They are billed to whoever owns the

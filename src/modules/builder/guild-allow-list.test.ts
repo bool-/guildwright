@@ -14,7 +14,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
-import { fakeRepoSet } from '#testing/fakes';
+import { fakeEnvironmentName, fakeRepoSet } from '#testing/fakes';
 import { newCardNonce, newRequestId, toCardNonce, type RequestId } from '#core/ids';
 import type { Outcome } from '#core/module';
 import type { JsonObject } from '#core/json';
@@ -138,8 +138,8 @@ test('APPROVE is refused for a holder of builder.approve, and the request stays 
 test('SPONSOR is refused, but a sponsor can still withdraw after the server was taken off the list', async () => {
   const { h, allow } = gated(true);
   try {
-    h.builds.environments.delete(`user-${REQUESTER}`);
-    h.builds.environments.set(`user-${SPONSOR}`, ['ANTHROPIC_API_KEY']);
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
+    h.builds.environments.set(fakeEnvironmentName(SPONSOR), ['ANTHROPIC_API_KEY']);
     assert.equal((await requestForm(h).handle(submission())).kind, 'view');
     const id = h.repo.recentForRequester(GUILD, REQUESTER, 1)[0]?.id;
     assert.ok(id !== undefined);

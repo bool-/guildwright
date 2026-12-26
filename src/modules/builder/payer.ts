@@ -12,8 +12,8 @@
 
 import { Err, Ok, type Result } from '#core/result';
 import { errors, type AppError } from '#core/errors';
-import { SHARED_BUILD_ENVIRONMENT, buildEnvironmentName } from '#core/text';
-import { toUserId } from '#core/ids';
+import { SHARED_BUILD_ENVIRONMENT } from '#core/text';
+import { toUserId, type UserId } from '#core/ids';
 import type { BuildsPort } from '#core/ports';
 
 // ---------------------------------------------------------------------------------------
@@ -82,22 +82,22 @@ function unverifiableCredentialsError(cause: AppError): AppError {
  * area so far has come from a value that could not tell them apart.
  */
 type OwnCredentials =
-  | { readonly kind: 'has'; readonly payer: string }
+  | { readonly kind: 'has'; readonly payer: UserId }
   | { readonly kind: 'empty' }
   | { readonly kind: 'none' }
   | { readonly kind: 'unreadable'; readonly error: AppError };
 
 async function readOwnCredentials(
-  builds: Pick<BuildsPort, 'environmentCredentials'>,
+  builds: Pick<BuildsPort, 'environmentCredentials' | 'environmentFor'>,
   requesterId: string,
 ): Promise<OwnCredentials> {
-  // A requester id that is not a snowflake cannot own an environment - `buildEnvironmentName`
-  // would throw on it. That is a corrupt row, not something a user can produce, so it reads as
-  // "brought nothing" rather than crashing a durable job.
+  // A requester id that is not a snowflake cannot own an environment. That is a corrupt row, not
+  // something a user can produce, so it reads as "brought nothing" rather than crashing a durable
+  // job.
   const requester = toUserId(requesterId);
   if (!requester.ok) return { kind: 'none' };
 
-  const own = await builds.environmentCredentials(buildEnvironmentName(requester.value));
+  const own = await builds.environmentCredentials(builds.environmentFor(requester.value));
   if (!own.ok) return { kind: 'unreadable', error: own.error };
   if (own.value.exists && own.value.credentials.length > 0) return { kind: 'has', payer: requester.value };
   return own.value.exists ? { kind: 'empty' } : { kind: 'none' };
@@ -117,7 +117,7 @@ async function readOwnCredentials(
  * between being filed and being approved, and by then this answer is minutes to days old.
  */
 export async function requireOwnCredentialsGate(
-  builds: Pick<BuildsPort, 'environmentCredentials'>,
+  builds: Pick<BuildsPort, 'environmentCredentials' | 'environmentFor'>,
   requesterId: string,
 ): Promise<Result<void, AppError>> {
   const own = await readOwnCredentials(builds, requesterId);
@@ -149,8 +149,8 @@ export async function requireOwnCredentialsGate(
  * WHY IT RETURNS THE PAYER AND NOT THE ENVIRONMENT NAME: the name has to appear in two places
  * that must be byte-identical - the `environment_name` dispatch input and the approval MAC -
  * and returning a name invites the caller to hold two variables that agree today. Returning
- * the payer means both are derived from it through `buildEnvironmentName`, which is the single
- * place that string is built, so they cannot drift.
+ * the payer means the caller derives the name once, from `BuildsPort.environmentFor`, and uses
+ * that one value for both.
  *
  * `requireOwnCredentials` IS A REQUIRED PARAMETER WITH NO DEFAULT. It decides whether the
  * operator's `ai-agent` environment may be reached at all, so a call site that could forget it
@@ -213,10 +213,10 @@ export async function requireOwnCredentialsGate(
  * worth testing with a fake and no database, clock or job runner.
  */
 export async function resolveBuildPayer(
-  builds: Pick<BuildsPort, 'environmentCredentials'>,
+  builds: Pick<BuildsPort, 'environmentCredentials' | 'environmentFor'>,
   requesterId: string,
   requireOwnCredentials: boolean,
-): Promise<Result<string | null, AppError>> {
+): Promise<Result<UserId | null, AppError>> {
   const own = await readOwnCredentials(builds, requesterId);
   if (own.kind === 'has') return Ok(own.payer);
 
@@ -294,7 +294,7 @@ export async function resolveBuildPayer(
  * environment GitHub would not let the bot read is the same fail-closed config error the gate
  * raises, because "I cannot check" is not "they can pay".
  */
-export async function canPay(builds: Pick<BuildsPort, 'environmentCredentials'>, userId: string): Promise<Result<boolean, AppError>> {
+export async function canPay(builds: Pick<BuildsPort, 'environmentCredentials' | 'environmentFor'>, userId: string): Promise<Result<boolean, AppError>> {
   const own = await readOwnCredentials(builds, userId);
   switch (own.kind) {
     case 'has':

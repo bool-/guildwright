@@ -10,6 +10,7 @@
  * module declaring `capabilities: ['issues']` must not receive `builds`.
  */
 
+import type { UserEnvironments } from '#adapters/system/user-environments';
 import type { RepoSettingNames, Secret } from '#core/config';
 import { errors, type AppError } from '#core/errors';
 import { Err, Ok, type Result } from '#core/result';
@@ -214,6 +215,8 @@ export interface GithubAdapterInput {
    * environments, the gate files) are skipped, because nothing will build.
    */
   readonly builder: { readonly requireOwnCredentials: boolean } | null;
+  /** Whose credential is in which environment; one store for every repository. */
+  readonly userEnvironments: UserEnvironments;
   /** The installed engine's version, for the drift sentence. */
   readonly engineVersion: string;
   /**
@@ -362,6 +365,7 @@ export function assembleGithubAdapter(input: GithubAdapterAssembly, connection: 
     repositoryName: fullName,
     workflowFile: input.workflowFile,
     ref: input.ref,
+    userEnvironments: input.userEnvironments,
   });
   const builds: BuildsPort = {
     ...core,
@@ -386,7 +390,7 @@ export function assembleGithubAdapter(input: GithubAdapterAssembly, connection: 
   return {
     issues: createGithubIssues(shared),
     builds,
-    secrets: createGithubSecrets(shared),
+    secrets: createGithubSecrets({ ...shared, userEnvironments: input.userEnvironments }),
     authSummary: () => summary.value,
     preflight: async () => {
       const report = await preflightGithub({

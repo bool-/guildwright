@@ -3,6 +3,7 @@
  * names is the model that is signed and the model that runs.
  */
 
+import { fakeEnvironmentName } from '#testing/fakes';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
@@ -10,7 +11,7 @@ import { errors, userMessage } from '#core/errors';
 import { decodeActionRef, newApprovalId, newRequestId, toCardNonce, type RequestId } from '#core/ids';
 import { BUILD_MODEL_IDS, buildModelId, type BuildModel } from '#core/models';
 import { Err } from '#core/result';
-import { actionsToken, buildEnvironmentName, renderSafeMarkdown } from '#core/text';
+import { actionsToken, renderSafeMarkdown } from '#core/text';
 import type { View } from '#core/view';
 import {
   GUILD,
@@ -65,7 +66,7 @@ const token = (model: BuildModel) => actionsToken.enumOf(buildModelId(model), BU
 test('the model picked on /request new is on the card, signed and dispatched', async () => {
   const h = harness();
   try {
-    h.builds.defaultModels.set(buildEnvironmentName(REQUESTER), 'haiku');
+    h.builds.defaultModels.set(fakeEnvironmentName(REQUESTER), 'haiku');
     const id = await file(h, 'opus');
     assert.match(modelOn(lastPost(h)), /^Opus 5\.6/u, 'the pick beats the stored default');
     assert.deepEqual(await dispatchOf(h, id), { signed: 'claude-opus-5-6', sent: token('opus') });
@@ -77,7 +78,7 @@ test('the model picked on /request new is on the card, signed and dispatched', a
 test('with nothing picked, the requester\'s own default is used', async () => {
   const h = harness();
   try {
-    h.builds.defaultModels.set(buildEnvironmentName(REQUESTER), 'haiku');
+    h.builds.defaultModels.set(fakeEnvironmentName(REQUESTER), 'haiku');
     const id = await file(h);
     assert.match(modelOn(lastPost(h)), /^Haiku 5\.5.*may fail/u);
     assert.deepEqual(await dispatchOf(h, id), { signed: 'claude-haiku-5-5', sent: token('haiku') });
@@ -101,7 +102,7 @@ test('changing the default after filing changes nothing about a request already 
   const h = harness();
   try {
     const id = await file(h);
-    h.builds.defaultModels.set(buildEnvironmentName(REQUESTER), 'opus');
+    h.builds.defaultModels.set(fakeEnvironmentName(REQUESTER), 'opus');
     const row = h.repo.get(id);
     const nonce = toCardNonce(row?.nonce ?? '');
     assert.ok(row !== undefined && nonce.ok);

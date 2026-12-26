@@ -47,7 +47,6 @@ import { builderGuildNotAllowedError, repoFullName, type RepoRef, type RepoScope
 import {
   classifyCredential,
   toSecretName,
-  userEnvironmentName,
   type EnvironmentName,
   type SecretName,
   type Secrets,
@@ -88,8 +87,7 @@ export class RepositoryCredentials {
   }
 
   async set(actorId: UserId, guildId: string | null, submitted: UserText): Promise<Result<SecretName, AppError>> {
-    const env = userEnvironmentName(actorId);
-    if (!env.ok) return env;
+    const env = this.secrets.environmentFor(actorId);
 
     // `toSecret` is the one door from `UserText` to a credential, and the only unwrap in
     // `#core/text` that does not sanitise. It strips whitespace - a paste out of a terminal
@@ -112,11 +110,11 @@ export class RepositoryCredentials {
     // and there is no key until it exists. The two calls are sequenced HERE rather than hidden
     // inside the adapter, because the gap between them is exactly where a user gets stranded,
     // and the module is the only layer that knows how to undo it.
-    const created = await this.secrets.ensureEnvironment(env.value);
+    const created = await this.secrets.ensureEnvironment(env);
     if (!created.ok) return created;
 
-    const stored = await this.secrets.put(env.value, name, credential);
-    if (!stored.ok) return this.rollback(env.value, stored.error);
+    const stored = await this.secrets.put(env, name, credential);
+    if (!stored.ok) return this.rollback(env, stored.error);
 
     // REMOVE THE OTHER KIND, and this is not tidiness.
     //
@@ -130,7 +128,11 @@ export class RepositoryCredentials {
     // Ordering matters: the new credential is written FIRST. If this removal fails, the user is
     // left with both (today's behaviour, recoverable) rather than with neither.
     const superseded = otherCredentialName(name);
-    const cleared = await this.secrets.remove(env.value, superseded);
+    const cleared = await this.secrets.remove(env, superseded);
+
+    // The copy an earlier release stored under this person's Discord id. Not a failure of `set` when
+    // it cannot be deleted: the new credential works, and the next `set` or `clear` tries again.
+    const old = await this.secrets.deleteOldEnvironment(actorId);
 
     this.audit.record({
       action: 'credentials.set',
@@ -138,7 +140,7 @@ export class RepositoryCredentials {
       guildId,
       // `supersededRemoved` is null when the removal itself failed, which is distinguishable
       // from `false` ("there was nothing of the other kind to remove").
-      detail: { secretName: name, supersededRemoved: cleared.ok ? cleared.value : null, repo: this.repo },
+      detail: { secretName: name, supersededRemoved: cleared.ok ? cleared.value : null, oldEnvironmentRemoved: old.ok ? old.value : null, repo: this.repo },
     });
     return Ok(name);
   }
@@ -172,9 +174,8 @@ export class RepositoryCredentials {
   }
 
   async status(actorId: UserId): Promise<Result<CredentialStatus, AppError>> {
-    const env = userEnvironmentName(actorId);
-    if (!env.ok) return env;
-    const listed = await this.secrets.list(env.value);
+    const env = this.secrets.environmentFor(actorId);
+    const listed = await this.secrets.list(env);
     if (!listed.ok) return listed;
     // `exists: false` is the ordinary answer for somebody who has never run `/credentials set`,
     // and `names` is empty in that case, so there is no branch to write here - the view already
@@ -192,7 +193,7 @@ export class RepositoryCredentials {
     // Nothing stored means no default either: `/credentials model` needs a credential first.
     if (names.length === 0) return Ok({ names, model: DEFAULT_BUILD_MODEL });
     // A failure here does not hide the answer that matters, which credentials are stored.
-    const model = await this.secrets.defaultModel(env.value);
+    const model = await this.secrets.defaultModel(env);
     return Ok({ names, model: model.ok ? (model.value ?? DEFAULT_BUILD_MODEL) : null });
   }
 
@@ -204,12 +205,11 @@ export class RepositoryCredentials {
    * revoked one, which blocks its owner's builds.
    */
   async setModel(actorId: UserId, guildId: string | null, model: BuildModel): Promise<Result<void, AppError>> {
-    const env = userEnvironmentName(actorId);
-    if (!env.ok) return env;
-    const listed = await this.secrets.list(env.value);
+    const env = this.secrets.environmentFor(actorId);
+    const listed = await this.secrets.list(env);
     if (!listed.ok) return listed;
     if (!listed.value.names.some((name) => toSecretName(name).ok)) return Err(noCredentialForModelError());
-    const stored = await this.secrets.setDefaultModel(env.value, model);
+    const stored = await this.secrets.setDefaultModel(env, model);
     if (!stored.ok) return stored;
     this.audit.record({ action: 'credentials.model', actorId, guildId, detail: { model, repo: this.repo } });
     return Ok(undefined);
@@ -227,12 +227,15 @@ export class RepositoryCredentials {
    * rather than guessing. The audit row records which of the two answers the user was given.
    */
   async clear(actorId: UserId, guildId: string | null): Promise<Result<boolean, AppError>> {
-    const env = userEnvironmentName(actorId);
-    if (!env.ok) return env;
-    const removed = await this.secrets.deleteEnvironment(env.value);
+    const env = this.secrets.environmentFor(actorId);
+    const removed = await this.secrets.deleteEnvironment(env);
+    // An earlier release's copy is a copy too, so "forgotten" is not true until it is gone.
+    const old = await this.secrets.deleteOldEnvironment(actorId);
     if (!removed.ok) return removed;
-    this.audit.record({ action: 'credentials.clear', actorId, guildId, detail: { existed: removed.value, repo: this.repo } });
-    return Ok(removed.value);
+    if (!old.ok) return old;
+    const existed = removed.value || old.value;
+    this.audit.record({ action: 'credentials.clear', actorId, guildId, detail: { existed, repo: this.repo } });
+    return Ok(existed);
   }
 }
 
@@ -241,7 +244,7 @@ export class RepositoryCredentials {
 // ---------------------------------------------------------------------------------------
 //
 // GitHub environments are per repository, so a credential lives PER USER PER REPOSITORY:
-// `user-<id>` must exist in whichever repository a build lands in. The rule for which one a
+// A person's environment must exist in whichever repository a build lands in. The rule for which one a
 // command acts on is the rule for where that user's builds from the same place land:
 //
 //   - IN A SERVER: the server's repository, `ReposPort.target(guild)` - its `/repo use` link, else
@@ -527,7 +530,7 @@ export class CredentialService {
     return Ok(new RepositoryCredentials(scoped.value, this.audit, repoFullName(repo)));
   }
 
-  /** Seal into the target repository's `user-<id>` environment, and nowhere else. */
+  /** Seal into the person's environment in the target repository, and nowhere else. */
   async set(
     actorId: UserId,
     guildId: GuildId | null,

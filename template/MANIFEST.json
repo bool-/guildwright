@@ -2,8 +2,8 @@
   "engineVersion": "4.0.0-beta.1",
   "files": {
     ".github/claude/agent-settings.json": "45ee422afd40b6652c42c25acf9d231e74679cad3fa0d8c6be8a73a94e9be1a5",
-    ".github/scripts/verify_approval.py": "cca44eeb3bb9aec03058bde958bdae920e7432d147dafb6d6ba0e46dfa75f88c",
-    ".github/workflows/agent-implement-request.yml": "520d1be0ebd3b21af93800790b6eb7ff00f10ebd8a31f0d13dbf55dcf2e73679",
+    ".github/scripts/verify_approval.py": "6b841f00fe231979f0072990e9cec85c0beda5e02dd15c13f07842dab0cca0e2",
+    ".github/workflows/agent-implement-request.yml": "7947b614eb6e7575b238ed5117a73144460f106d14247740304075d444a43a79",
     ".github/workflows/ci.yml": "a48081de858123fb1311c83fe36d6097f9542ac7a358db568c5ce101c9ee8e47",
     "AGENTS.md": "7b6faf6ae77f17d352c630fcc55d700b103dead4f841b2cecdfc6b5fe4434300"
   }

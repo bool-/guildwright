@@ -258,7 +258,7 @@ entirely**.
   opposite.** It read: *"`ANTHROPIC_API_KEY` must be added to a GitHub **environment** named
   `ai-agent`."* That was true before bring-your-own-credentials and has been wrong since:
   `modules.builder.requireOwnCredentials` defaults to `true`, each person runs `/credentials set`,
-  and the value is sealed into their own `user-<discord-id>` environment. A key on `ai-agent` is
+  and the value is sealed into their own GitHub environment, whose name is random. A key on `ai-agent` is
   read only when an operator turns that switch **off**. The *scoping* half of the old sentence was
   always right and still is — a credential belongs in an environment, never in a repository
   secret, so it reaches only the job that names that environment.

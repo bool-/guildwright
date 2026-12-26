@@ -131,7 +131,7 @@ A fine-grained personal access token (`GITHUB_TOKEN`) still works in place of th
 3. Optional: the repository variable `AGENT_DAILY_RUN_CAP` (default 4 runs a day) and
    `APPROVAL_MAX_AGE_SECONDS` (default 900).
 
-You do not create any environment by hand: each requester's `user-<discord id>` environment is
+You do not create any environment by hand: each requester's `user-<random label>` environment is
 created by the bot when they run `/credentials set`. The shared `ai-agent` environment matters
 only if you turn `requireOwnCredentials` off (see `.env.example`), and then it must hold a
 credential before the bot will start.

@@ -37,7 +37,7 @@ import type { Args, FormValues } from '#core/args';
 import type { FormHandlerSpec, FormSubmission, Invocation, ProgressHandle } from '#core/module';
 import { Err } from '#core/result';
 import { errors } from '#core/errors';
-import { fakeAccess, fakeAudit, fakeBuilds, fakeClock, fakeDiscord, fakeIssues, fakeJobs, fakeLogger, fakeRepoSet, fakeRepos, fakeScopedByKey, oneRepoPorts, type FakeAudit, type FakeBuilds, type FakeDiscord, type FakeIssues, type FakeJobs } from '#testing/fakes';
+import { fakeEnvironmentName, fakeAccess, fakeAudit, fakeBuilds, fakeClock, fakeDiscord, fakeIssues, fakeJobs, fakeLogger, fakeRepoSet, fakeRepos, fakeScopedByKey, oneRepoPorts, type FakeAudit, type FakeBuilds, type FakeDiscord, type FakeIssues, type FakeJobs } from '#testing/fakes';
 import type { AccessPort } from '#core/ports';
 import type { CommandSpec } from '#core/module';
 
@@ -187,7 +187,7 @@ export function harness(
   const base = fakeBuilds();
   // Bring-your-own-credentials, satisfied. Every path below is about outcomes, not funding, and
   // `payer.test.ts`/`gate.test.ts` already own the funding decision.
-  base.environments.set(`user-${REQUESTER}`, ['ANTHROPIC_API_KEY']);
+  base.environments.set(fakeEnvironmentName(REQUESTER), ['ANTHROPIC_API_KEY']);
   const builds: BuildsPort & CancelsRuns = { ...base, ...overrides };
 
   let approver = true;
@@ -214,7 +214,7 @@ export function harness(
         buildsBy[ref.key] = builds;
       } else {
         const other = { issues: fakeIssues(), builds: fakeBuilds() };
-        other.builds.environments.set(`user-${REQUESTER}`, ['ANTHROPIC_API_KEY']);
+        other.builds.environments.set(fakeEnvironmentName(REQUESTER), ['ANTHROPIC_API_KEY']);
         neighbours[ref.key] = other;
         issuesBy[ref.key] = other.issues;
         buildsBy[ref.key] = other.builds;

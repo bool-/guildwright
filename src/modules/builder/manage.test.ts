@@ -19,12 +19,12 @@
  *      two days.
  */
 
+import { fakeEnvironmentName } from '#testing/fakes';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { errors, userMessage } from '#core/errors';
 import { Err, Ok } from '#core/result';
-import { buildEnvironmentName } from '#core/text';
 import { newCardNonce, newFenceNonce, newRequestId } from '#core/ids';
 import type { CommandSpec, Outcome } from '#core/module';
 import { buildDedupeKey } from '#modules/builder/module';
@@ -633,7 +633,7 @@ test('NO FREE BUILDS ON THE RETRY PATH: a requester whose credential is gone goe
   try {
     const id = seedRunning(h.repo, 42, 77);
     toState(h, id, 'failed');
-    h.builds.environments.delete(buildEnvironmentName(REQUESTER));
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
 
     const outcome = await commandOf(h, 'request retry').handle(invocation({ args: { id } }));
     assert.equal(outcome.kind, 'view');

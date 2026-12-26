@@ -11,7 +11,6 @@ import { test } from 'node:test';
 import {
   SHARED_BUILD_ENVIRONMENT,
   actionsToken,
-  buildEnvironmentName,
   buildIssueBody,
   isBuildEnvironmentName,
   fence,
@@ -151,25 +150,9 @@ function mustName(s: string): import('#core/text').PlainName {
 // Build environment names - the string that decides who pays
 // ---------------------------------------------------------------------------------------
 
-test('buildEnvironmentName is the only shape either side accepts', () => {
-  assert.equal(buildEnvironmentName(null), SHARED_BUILD_ENVIRONMENT);
-  assert.equal(buildEnvironmentName('111111111111111111'), 'user-111111111111111111');
-  // A snowflake is 17..20 digits; both ends really occur.
-  assert.equal(buildEnvironmentName('12345678901234567'), 'user-12345678901234567');
-  assert.equal(buildEnvironmentName('12345678901234567890'), 'user-12345678901234567890');
-
-  // Everything it produces must pass the guard the adapter and the workflow re-check with.
-  for (const id of [null, '111111111111111111', '12345678901234567', '12345678901234567890']) {
-    assert.ok(isBuildEnvironmentName(buildEnvironmentName(id)));
-  }
-});
-
-test('buildEnvironmentName throws rather than inventing an environment', () => {
-  // It THROWS on purpose. A `Result` here invites a fallback, and the only available fallback
-  // is the shared environment - i.e. quietly charging the operator because a value was odd.
-  for (const bad of ['', 'abc', '1234567890123456', '123456789012345678901', '11111111111111111 ', '../ai-agent']) {
-    assert.throws(() => buildEnvironmentName(bad), /not a Discord user id/u, bad);
-  }
+test('isBuildEnvironmentName accepts the shared environment and a random per-person label', () => {
+  assert.ok(isBuildEnvironmentName(SHARED_BUILD_ENVIRONMENT));
+  assert.ok(isBuildEnvironmentName('user-0123456789abcdef0123456789abcdef'));
 });
 
 test('isBuildEnvironmentName refuses everything the workflow refuses', () => {
@@ -183,23 +166,25 @@ test('isBuildEnvironmentName refuses everything the workflow refuses', () => {
     'production',
     'user-',
     'user-abc',
-    'user-1234567890123456',
-    'user-123456789012345678901',
-    'user-111111111111111111/../production',
-    'user-111111111111111111\n',
+    // A Discord id, the shape before 4.0.0.
+    'user-111111111111111111',
+    'user-0123456789abcdef0123456789abcde',
+    'user-0123456789ABCDEF0123456789ABCDEF',
+    'user-0123456789abcdef0123456789abcdef/../production',
+    'user-0123456789abcdef0123456789abcdef\n',
   ]) {
     assert.ok(!isBuildEnvironmentName(bad), `${JSON.stringify(bad)} must be refused`);
   }
 });
 
 test('actionsToken.buildEnvironment is the door, and it has no free-text side', () => {
-  // SC-1: a workflow input cannot be a plain string, and this constructor builds the value
-  // rather than accepting one - so `environment_name` cannot carry anything shell-shaped.
-  assert.equal(typeof actionsToken.buildEnvironment(null), 'object');
-  assert.equal(typeof actionsToken.buildEnvironment('111111111111111111'), 'object');
-  assert.throws(() => actionsToken.buildEnvironment('ai-agent'), /not a Discord user id/u);
-  assert.throws(() => actionsToken.buildEnvironment('user-111111111111111111'), /not a Discord user id/u);
-  assert.throws(() => actionsToken.buildEnvironment('$(id)'), /not a Discord user id/u);
+  // SC-1: a workflow input cannot be a plain string, and this constructor accepts only a name the
+  // workflow accepts too - so `environment_name` cannot carry anything shell-shaped, or a Discord id.
+  assert.equal(typeof actionsToken.buildEnvironment(SHARED_BUILD_ENVIRONMENT), 'object');
+  assert.equal(typeof actionsToken.buildEnvironment('user-0123456789abcdef0123456789abcdef'), 'object');
+  for (const bad of ['111111111111111111', 'user-111111111111111111', '$(id)']) {
+    assert.throws(() => actionsToken.buildEnvironment(bad), /not a build environment name/u, bad);
+  }
 });
 
 test('mdLink builds a markdown link that neither the label nor the url can break out of', () => {
