@@ -183,6 +183,8 @@ export interface RouterIO {
   readonly ownerId: string;
   /** `DISCORD_ALLOWED_GUILD_IDS`: the only servers routed at all. `null` routes every server. */
   readonly allowedGuildIds: readonly string[] | null;
+  /** `ModulesPort.isOn`: a module that is off in a server answers nothing there. */
+  readonly moduleIsOn: (guildId: GuildId, moduleId: string) => boolean;
   /**
    * Enqueue a handoff's durable work.
    *
@@ -629,6 +631,16 @@ export function attachRouter(client: Client, io: RouterIO): Router {
     });
   }
 
+  /**
+   * A module that is off here, or `null`. Discord normally offers no command for it, but a stale
+   * client still can, and a card posted while it was on keeps its buttons. A direct message belongs
+   * to no server, so nothing is off there.
+   */
+  function refusedAsOff(ctx: Context, moduleId: string): AppError | null {
+    if (ctx.space.guildId === null || io.moduleIsOn(ctx.space.guildId, moduleId)) return null;
+    return errors.conflict('module_off', 'That is turned off in this server.', 'Somebody who manages this server can turn it on with `/modules on`.');
+  }
+
   /** Bot permissions, then authorization, then rate limits - in that order, always. */
   function guard(ctx: Context, spec: GuardInput): Result<void, AppError> {
     // (1) SC-12: preflight from the interaction's own app_permissions. Zero API calls.
@@ -936,6 +948,12 @@ export function attachRouter(client: Client, io: RouterIO): Router {
       return;
     }
 
+    const off = refusedAsOff(ctx.value, owner.moduleId);
+    if (off !== null) {
+      report(await reply.send(errorView(off, io.clientId)), key);
+      return;
+    }
+
     if (owner.spec.surface === 'guild' && ctx.value.space.guildId === null) {
       report(
         await reply.send(errorView(errors.validation('surface', 'That command only works in a server.', 'Run it in a server channel.'), io.clientId)),
@@ -1034,6 +1052,12 @@ export function attachRouter(client: Client, io: RouterIO): Router {
       return;
     }
 
+    const off = refusedAsOff(ctx.value, owner.moduleId);
+    if (off !== null) {
+      report(await reply.send(errorView(off, io.clientId)), routed.value.key);
+      return;
+    }
+
     const guarded = guard(ctx.value, {
       moduleId: owner.moduleId,
       name: `action:${routed.value.action}`,
@@ -1115,6 +1139,12 @@ export function attachRouter(client: Client, io: RouterIO): Router {
       return;
     }
 
+    const off = refusedAsOff(ctx.value, owner.moduleId);
+    if (off !== null) {
+      report(await reply.send(errorView(off, io.clientId)), routed.value.key);
+      return;
+    }
+
     const guarded = guard(ctx.value, {
       moduleId: owner.moduleId,
       name: `form:${routed.value.action}`,
@@ -1185,7 +1215,7 @@ export function attachRouter(client: Client, io: RouterIO): Router {
       },
       { guildId: interaction.guildId, channelId: interaction.channelId },
     );
-    if (!ctx.ok) {
+    if (!ctx.ok || refusedAsOff(ctx.value, owner.moduleId) !== null) {
       report(await answerAutocomplete(interaction, []), key);
       return;
     }
@@ -1249,6 +1279,8 @@ export function attachRouter(client: Client, io: RouterIO): Router {
       log.warn('a message hook could not be routed', { cause: operatorMessage(ctx.error) });
       return;
     }
+    // Silent, as a stranger's message is not a question to the bot.
+    if (refusedAsOff(ctx.value, owner.moduleId) !== null) return;
 
     const label = `hook:${match.prefix}`;
     const guarded = guard(ctx.value, {

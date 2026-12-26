@@ -237,6 +237,13 @@ because the failure only ever appears on the day somebody restores.
     out of it: jobs do not go through the router. Unset serves every server, with a warning at boot
     once there is more than one.
 
+14. **Modules are switched per server, and that is not a boundary.** `ModulesPort` keeps each server's
+    list in `core_settings`. Built-ins are registered globally, and the rest per server
+    (`src/adapters/discord/guild-commands.ts`). The router asks the same switch, because a stale
+    client can still send a command and an old card keeps its buttons. The code runs in the one
+    process either way, so nobody else's repository is ever loaded: whoever wants to run their own
+    code runs their own bot from the template.
+
 Verified live: dispatching with a malformed `request_id` failed at step 1 and **skipped the agent step
 entirely**.
 

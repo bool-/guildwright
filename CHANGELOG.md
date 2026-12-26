@@ -6,6 +6,34 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
+## Unreleased (4.0.0-beta.3)
+
+### Each server has its own modules
+
+- **`/modules list`, `/modules on` and `/modules off`** choose which modules a server has. By default
+  anybody who manages the server can use them (`modules.manage`), and every server chooses from the
+  same list. The built-in modules are always on.
+- **An upgrade takes nothing away.** The first start turns every loaded module on in every server the
+  bot is already in.
+- **BREAKING: after that, a module you add is off everywhere** until somebody runs `/modules on`, and
+  a server the bot joins starts with only the built-in commands.
+- **Commands that work in direct messages still do**, for anybody who shares a server with the bot. A
+  direct message belongs to no server, so no server's switch applies there. `/help` in one lists only
+  the commands that work there.
+- A module that is off answers nothing in that server: no command, button, menu, form or message
+  prefix. Its data is kept, and its jobs and event subscribers still run. `/help` leaves it out.
+- With `DISCORD_DEV_GUILD_ID` set, only the built-in commands are limited to that server.
+- BREAKING: `PortRegistry` has a new `modules` port, and `help` declares it.
+- BREAKING: `modules` is now a built-in module id. Rename a module of your own that uses it, or the
+  bot refuses to start.
+- BREAKING: `template/.env.example` changed.
+
+### Upgrading
+
+1. Upgrade the engine and restart. No migration and no new permission.
+2. The server lists replace the global one, so a command may be missing or show twice for up to an
+   hour while Discord catches up.
+
 ## 4.0.0-beta.2
 
 Beta for 4.0.0, published under the npm `next` tag; `latest` stays on 3.0.0. It changes the build

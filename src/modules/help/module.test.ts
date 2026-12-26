@@ -7,10 +7,12 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { createEventBus } from '#core/events';
+import { toGuildId, type GuildId } from '#core/ids';
+import type { Invocation } from '#core/module';
 import { UNKNOWN_BUILD, describeGithubAuth, describeGithubAuthSet, type GithubAuthSummary } from '#core/ports';
 import { renderSafeMarkdown } from '#core/text';
 import type { View } from '#core/view';
-import { fakeCatalog, fakeLogger, fakeVersion } from '#testing/fakes';
+import { fakeCatalog, fakeLogger, fakeModules, fakeVersion } from '#testing/fakes';
 
 import helpModule from '#modules/help/module';
 
@@ -22,7 +24,7 @@ function viewText(view: View): string {
 
 function statusPreview(github: GithubAuthSummary): string {
   const installed = helpModule.install({
-    ports: { catalog: fakeCatalog(), version: fakeVersion(UNKNOWN_BUILD, github) },
+    ports: { catalog: fakeCatalog(), version: fakeVersion(UNKNOWN_BUILD, github), modules: fakeModules() },
     rawConfig: {},
     bus: createEventBus(() => undefined),
     logger: fakeLogger(),
@@ -65,6 +67,7 @@ test('/status names EVERY installation of the App when the bot serves several re
         { kind: 'app', slug: 'gw-builder', appId: 424242, repo: 'acme/bot-modules', installationId: 11 },
         { kind: 'app', slug: 'gw-builder', appId: 424242, repo: 'acme/events-modules', installationId: 22 },
       ]),
+      modules: fakeModules(),
     },
     rawConfig: {},
     bus: createEventBus(() => undefined),
@@ -83,4 +86,35 @@ test('describeGithubAuthSet: a one-repository set reads EXACTLY as the single-re
   const pat: GithubAuthSummary = { kind: 'pat', expiresAtMs: null };
   assert.equal(describeGithubAuthSet([pat]), 'GitHub: PAT, no expiry reported', 'one token for the whole set: one line');
   assert.equal(describeGithubAuthSet([]), 'GitHub: auth not checked yet');
+});
+
+test('/help lists what works where it is asked: what is on in a server, and what a direct message can run', async () => {
+  const module = (id: string) => ({ id, summary: id, capabilities: [], quarantineReason: null });
+  const command = (id: string, surface: 'guild' | 'both') => ({ moduleId: id, name: id, description: id, surface, permission: '@core.public' });
+  const guildId = toGuildId('100000000000000001');
+  assert.ok(guildId.ok);
+  if (!guildId.ok) return;
+  const installed = helpModule.install({
+    ports: {
+      catalog: {
+        ...fakeCatalog(),
+        modules: () => [module('ping'), module('calc'), module('tags')],
+        commands: () => [command('ping', 'both'), command('calc', 'both'), command('tags', 'guild')],
+      },
+      version: fakeVersion(),
+      modules: { ...fakeModules(), isOn: (g, id) => g === null || id !== 'calc' },
+    },
+    rawConfig: {},
+    bus: createEventBus(() => undefined),
+    logger: fakeLogger(),
+  });
+  assert.ok(installed.ok);
+  const help = installed.ok ? installed.value.commands.find((c) => c.name === 'help') : undefined;
+  assert.ok(help !== undefined);
+  const shown = async (g: GuildId | null): Promise<readonly string[]> => {
+    const out = await help.handle({ space: { guildId: g } } as unknown as Invocation);
+    return out.kind === 'view' ? out.view.nodes.flatMap((n) => (n.kind === 'field' ? [n.name] : [])) : [];
+  };
+  assert.deepEqual(await shown(guildId.value), ['ping', 'tags']);
+  assert.deepEqual(await shown(null), ['ping', 'calc'], 'calc is off in that server, but no server\'s switch covers a direct message');
 });

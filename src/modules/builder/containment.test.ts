@@ -24,7 +24,7 @@ import { Ok } from '#core/result';
 import { toGitRef, toWorkflowFile, type CatalogPort } from '#core/ports';
 import type { View } from '#core/view';
 import { renderSafeMarkdown } from '#core/text';
-import { fakeEnvironmentName, fakeClock, fakeLogger, fakeVersion } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger, fakeModules, fakeVersion } from '#testing/fakes';
 import { stubFetch } from '#testing/http';
 import { createGithubAdapter, type GithubAdapter } from '#adapters/github/index';
 import { engineReference, fakeGithub, SHA_A, SHA_B, SHA_C, VERIFIER, WORKFLOW_PATH, type FakeGithub } from '#testing/fixtures/github-fake';
@@ -87,7 +87,7 @@ async function helpCommands(h: Harness): Promise<{ readonly status: View; readon
     health: async () => [{ moduleId: 'builder', ...(await h.installed.health()) }],
   };
   const installed = helpModule.install({
-    ports: { catalog, version: fakeVersion() },
+    ports: { catalog, version: fakeVersion(), modules: fakeModules() },
     rawConfig: {},
     bus: createEventBus(() => undefined),
     logger: fakeLogger(),

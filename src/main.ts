@@ -56,11 +56,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 
 import type { AppError } from '#core/errors';
 import { errors, operatorMessage } from '#core/errors';
 import { createEventBus } from '#core/events';
+import type { InstalledModule } from '#core/module';
 import {
   NO_BUILDER_GUILDS_WARNING,
   builderRequiresOwnCredentials,
@@ -77,6 +78,7 @@ import type { DocStore } from '#core/ports/db';
 import { buildCatalog, formatProblems } from '#core/registry';
 
 import {
+  buildCommandPayloads,
   channelScopedDelivery,
   createDiscordClient,
   deployCommands,
@@ -86,7 +88,8 @@ import {
   type CommandSyncStore,
   type DeployableCommand,
 } from '#adapters/discord/client';
-import { attachGuildGate } from '#adapters/discord/guild-gate';
+import { attachGuildCommands, createGuildCommands, globalCommands } from '#adapters/discord/guild-commands';
+import { attachGuildGate, servesGuild } from '#adapters/discord/guild-gate';
 import { attachRouter } from '#adapters/discord/router';
 import { logPreflightWarnings, readTemplateGateFiles, resolveGithubAuth } from '#adapters/github/index';
 import { createGithubRepoSet } from '#adapters/github/repo-set';
@@ -97,6 +100,7 @@ import { createAuditLog } from '#adapters/system/audit';
 import { systemClock } from '#adapters/system/clock';
 import { createJobSystem } from '#adapters/system/jobs';
 import { createLogger } from '#adapters/system/logger';
+import { createModuleSwitches } from '#adapters/system/module-switches';
 import { createRateGate } from '#adapters/system/ratelimit';
 import { createUserEnvironments } from '#adapters/system/user-environments';
 import { createSettings } from '#adapters/system/settings';
@@ -679,6 +683,36 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     githubAuthAll: () => github.authSummaries(),
   };
 
+  // --- (5c) PER-SERVER MODULES -------------------------------------------------------------
+  //
+  // Built-ins are what the engine ships; every other module is switched per server.
+  const builtinDir = builtinRoot().dir;
+  const builtinIds = new Set(
+    discovery.value.discovered.filter((m) => dirname(m.dir) === builtinDir).map((m) => m.descriptor.manifest.id),
+  );
+  let installedModules: readonly InstalledModule[] = []; // filled in after (6) install
+  const commandStore = commandSyncStore(coreDb.docs);
+  const guildCommands = createGuildCommands({
+    put: restPut(client),
+    clientId: cfg.discord.clientId,
+    store: commandStore,
+    logger,
+    commandsFor: (guildId) =>
+      installedModules
+        .filter((m) => (builtinIds.has(m.manifest.id) ? guildId === cfg.discord.devGuildId : switches.isOn(guildId, m.manifest.id)))
+        .flatMap((m) => m.commands),
+  });
+  const switches = createModuleSwitches({
+    settings,
+    docs: coreDb.docs,
+    isBuiltin: (moduleId) => builtinIds.has(moduleId),
+    modules: () =>
+      installedModules
+        .filter((m) => !builtinIds.has(m.manifest.id))
+        .map((m) => ({ id: m.manifest.id, summary: m.manifest.summary, commands: m.commands.map((c) => c.name) })),
+    sync: (guildId) => guildCommands.sync(guildId),
+  });
+
   /** One JobsPort per module id; the runner dispatches on `<moduleId>:<type>`. */
   const jobPorts = new Map<string, ReturnType<typeof jobs.portFor>>();
   const jobPortFor = (moduleId: string): ReturnType<typeof jobs.portFor> => {
@@ -713,6 +747,7 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     admin: adminPort,
     version: versionPort,
     repos: github.repos,
+    modules: switches,
   });
 
   // --- (6) install -----------------------------------------------------------------------
@@ -734,6 +769,7 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
   }
   const report = loaded.value;
   catalog = buildCatalog(report);
+  installedModules = [...report.registry.installed.values()];
   repoActivity = [...report.registry.installed.values()].flatMap((m): RepoActivityReport[] => {
     const a = m.repoActivity;
     return a === null ? [] : [{ moduleId: m.manifest.id, inFlightForGuild: (g) => a.inFlightForGuild(g), inRepo: (r) => a.inRepo(r) }];
@@ -830,7 +866,28 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
     clientId: cfg.discord.clientId,
     ownerId: cfg.discord.ownerId,
     allowedGuildIds: cfg.discord.allowedGuildIds,
+    moduleIsOn: (guildId, moduleId) => switches.isOn(guildId, moduleId),
     enqueueJob: (moduleId, job) => jobPortFor(moduleId).enqueue(job),
+  });
+
+  // EVERY command is built once, before login: a malformed declaration must stop the boot, not
+  // surface as one server's failed update.
+  const buildable = buildCommandPayloads(installedModules.flatMap((m) => m.commands));
+  if (!buildable.ok) {
+    router.detach();
+    return failBoot(buildable.error);
+  }
+
+  attachGuildCommands(client, {
+    serves: (guildId) => servesGuild(cfg.discord.allowedGuildIds, guildId),
+    onReady: (guildIds) => {
+      const ids = [...installedModules.map((m) => m.manifest.id), ...report.quarantined.map((q) => q.moduleId)];
+      if (switches.seed(guildIds, ids.filter((id) => !builtinIds.has(id)))) {
+        logger.info('every module was turned on in the servers the bot is already in', { guilds: guildIds.length });
+      }
+    },
+    commands: guildCommands,
+    logger,
   });
 
   // Attached BEFORE login: `ClientReady` can fire while the rest of this function is awaiting.
@@ -847,38 +904,30 @@ export async function run(env: Readonly<Record<string, string | undefined>> = pr
   logger.info('logged in to Discord', { clientId: cfg.discord.clientId, devGuild: cfg.discord.devGuildId ?? 'global' });
 
   // --- (10) slash commands, only when the digest changed ---------------------------------
-  const commands: readonly DeployableCommand[] = [...report.registry.commands.values()].map((c) => c.spec);
-  const deployed = await deployCommands(
-    {
-      put: restPut(client),
-      clientId: cfg.discord.clientId,
-      guildId: cfg.discord.devGuildId,
-      store: commandSyncStore(coreDb.docs),
-      logger,
-    },
-    commands,
-  );
-  if (!deployed.ok) {
-    if (deployed.error.kind === 'config') {
-      // A malformed command DECLARATION. That is a bug in a module, and shipping a bot whose
-      // command list cannot be built is worse than not shipping.
-      say(formatConfigFailure(deployed.error));
-      router.detach();
-      await shutdownClient(client, logger);
-      sqlite.close();
-      return 1;
+  //
+  // The built-ins, everywhere, and what modules offer in direct messages. Each server's own modules
+  // go out from `attachGuildCommands`, and so does everything for a development server; with one set,
+  // nothing is registered globally.
+  if (cfg.discord.devGuildId === null) {
+    const commandsOf = (builtin: boolean): readonly DeployableCommand[] =>
+      installedModules.filter((m) => builtinIds.has(m.manifest.id) === builtin).flatMap((m) => m.commands);
+    const deployed = await deployCommands(
+      { put: restPut(client), clientId: cfg.discord.clientId, guildId: null, store: commandStore, logger },
+      globalCommands(commandsOf(true), commandsOf(false)),
+    );
+    if (!deployed.ok) {
+      // A transport failure. Discord still has whatever was deployed last time, and the bot
+      // routes from its own registry, so this is loud but survivable.
+      logger.error('slash command deployment failed; continuing with the previously deployed list', {
+        cause: operatorMessage(deployed.error),
+      });
+    } else {
+      logger.info('slash commands reconciled', {
+        scope: deployed.value.scope,
+        commands: deployed.value.commands,
+        deployed: deployed.value.deployed,
+      });
     }
-    // A transport failure. Discord still has whatever was deployed last time, and the bot
-    // routes from its own registry, so this is loud but survivable.
-    logger.error('slash command deployment failed; continuing with the previously deployed list', {
-      cause: operatorMessage(deployed.error),
-    });
-  } else {
-    logger.info('slash commands reconciled', {
-      scope: deployed.value.scope,
-      commands: deployed.value.commands,
-      deployed: deployed.value.deployed,
-    });
   }
 
   // --- (11) start taking work ------------------------------------------------------------

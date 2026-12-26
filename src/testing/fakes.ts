@@ -29,6 +29,7 @@ import type {
   JobStats,
   EnvironmentName,
   LoggerPort,
+  ModulesPort,
   PortRegistry,
   PrRef,
   RunProgress,
@@ -154,6 +155,15 @@ export function fakeCatalog(): CatalogPort {
   };
 }
 
+/** Every module is on everywhere, and there is none to switch. */
+export function fakeModules(): ModulesPort {
+  return {
+    list: () => [],
+    isOn: () => true,
+    set: async (_guildId, moduleId) => Ok({ moduleId, changed: true, synced: true }),
+  };
+}
+
 /** WHY a partial bag: `portsFor` narrows it, and a missing declared port is a boot failure. */
 export function fakePorts(prefix: string): Readonly<Partial<PortRegistry>> {
   // EVERY capability, so a module declaring the full set installs instead of being quarantined.
@@ -168,6 +178,7 @@ export function fakePorts(prefix: string): Readonly<Partial<PortRegistry>> {
     access: fakeAccess(),
     admin: fakeAdmin(),
     version: fakeVersion(),
+    modules: fakeModules(),
     // `repos`, and `issues`/`builds`/`secrets` behind `.at()`, over the one-repository set.
     ...oneRepoPorts(),
   };

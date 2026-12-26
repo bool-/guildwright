@@ -34,7 +34,7 @@ for.
 
 | Piece | What it is | Who owns it |
 |---|---|---|
-| **The engine** | The npm package `guildwright`: the core, the adapters, the built-in modules (`access`, `admin`, `builder`, `credentials`, `help`, `ping`, `repos`), the CLI and the module-repository template. Public, at [bool-/guildwright](https://github.com/bool-/guildwright). | the engine maintainer |
+| **The engine** | The npm package `guildwright`: the core, the adapters, the built-in modules (`access`, `admin`, `builder`, `credentials`, `help`, `modules`, `ping`, `repos`), the CLI and the module-repository template. Public, at [bool-/guildwright](https://github.com/bool-/guildwright). | the engine maintainer |
 | **Your module repository** | A **private** GitHub repository made from the template: your modules under `src/modules/`, the CI and agent gate files under `.github/`, `AGENTS.md`, and a `package.json` that pins the engine to one exact version. The bot files issues here and the agent opens pull requests here. | you |
 | **Your bot process** | `npm start` (or a container) run **from a checkout of your module repository**, with your `.env`, your SQLite database under `data/` and your GitHub App key under `secrets/`. | you |
 | **Your GitHub App** | Registered by you, installed on your module repository only. The bot mints its GitHub tokens from it. | you |
@@ -499,7 +499,7 @@ Every refusal to start begins `guildwright cannot start:`, so that is the line t
 | `DISCORD_TOKEN` | **yes** | | The bot token (section 3). |
 | `DISCORD_CLIENT_ID` | **yes** | | The application id (section 3). |
 | `DISCORD_OWNER_ID` | **yes** | | Your user id: the one account that can always act, with no grants. |
-| `DISCORD_DEV_GUILD_ID` | no | | Register commands to this one server, instantly, instead of globally. Leave it out in production; never set it empty. Also allows that server to build. |
+| `DISCORD_DEV_GUILD_ID` | no | | Register the built-in commands to this one server, instantly, instead of globally. Leave it out in production; never set it empty. Also allows that server to build. |
 | `DISCORD_ALLOWED_GUILD_IDS` | no | every server | Comma-separated ids of the only servers the bot serves; it ignores any other and leaves it, unless an id listed here is one the bot is not in (section 3). `BUILDER_GUILD_IDS` and `DISCORD_DEV_GUILD_ID` count as listed. Never set it empty. |
 | `BUILDER_GUILD_IDS` | to build | none | Comma-separated ids of the servers that may build (section 3). Unset allows only `DISCORD_DEV_GUILD_ID` and servers the owner linked with `/repo use`. |
 | `DISCORD_MESSAGE_CONTENT` | no | `false` | Request the privileged MessageContent intent. Only for a module with a `$prefix` message hook; with a hook and this off, the bot refuses to start. |
@@ -704,6 +704,27 @@ Pick one:
 Keep the three decisions separate: `/access grant` is about **who may approve**,
 `allowSelfApproval` is about **whether asking and approving may be the same person**, and
 `requireOwnCredentials` is about **money**.
+
+### Choose each server's modules: `/modules`
+
+Every module you merge is loaded once, for the whole bot. `/modules` decides which servers have its
+commands. Anybody holding `modules.manage` can use it; by default that is anybody who manages the
+server.
+
+| Command | What it does |
+|---|---|
+| `/modules list` | Every module of yours, whether it is on in this server, and its commands. |
+| `/modules on module:<name>` | Adds the module's commands to this server, at once. |
+| `/modules off module:<name>` | Removes them. The module's data is kept, and work it had already scheduled still runs: a reminder set before still arrives. |
+
+- **A module you add later is off everywhere** until somebody turns it on. A server the bot joins
+  later starts with only the built-in commands, which are always on.
+- Every server chooses from the same list, and a change to a module reaches every server that has
+  it on.
+- **Direct messages are not covered.** They belong to no server, so a command that works in direct
+  messages works there for anybody who shares a server with the bot, whatever that server has on. To
+  prevent it, give the command `surface: 'guild'`.
+- **This is a switch, not a wall.** A module that is off still runs inside the bot's process.
 
 ### The three `/access` commands
 
@@ -1093,7 +1114,7 @@ old bot running from that repository's `main`.
      src/cli.test.ts src/conventions.test.ts \
      tsconfig.build.json tsconfig.module-repo.json
    git rm -r --ignore-unmatch src/modules/access src/modules/admin src/modules/builder \
-     src/modules/credentials src/modules/help src/modules/ping src/modules/repos
+     src/modules/credentials src/modules/help src/modules/modules src/modules/ping src/modules/repos
    git commit -m "Remove the engine: it is the guildwright package now"
    ```
 
@@ -1294,6 +1315,10 @@ log line names the ids (section 3).
 **The bot left a server, or does not answer in one.**
 `DISCORD_ALLOWED_GUILD_IDS` is set and does not list it (section 3). The log line names the server
 id. Add it, restart, and invite the bot again if it left.
+
+**A command from one of your modules does not appear in a server.**
+Every module is switched per server, and a module you add later starts off everywhere. Run
+`/modules list` in that server, then `/modules on module:<name>`.
 
 **`/request new` does not appear in the command list.**
 Commands deployed globally can take up to an hour to propagate. Set `DISCORD_DEV_GUILD_ID` to your

@@ -36,6 +36,7 @@ import type { DiscordPermission } from '#core/permissions';
 import type { DbPort } from '#core/ports/db';
 import type { AuditPort } from '#core/ports/audit';
 import type { CatalogPort } from '#core/ports/catalog';
+import type { ModulesPort } from '#core/ports/modules';
 import type { AccessPort } from '#core/ports/access';
 import type { EnvironmentName, SecretsPort } from '#core/ports/secrets';
 import type { AdminPort } from '#core/ports/admin';
@@ -48,6 +49,7 @@ export type { Audit, AuditEntry, AuditPort, AuditRecord } from '#core/ports/audi
 export type { Admin, AdminPort, JobStats, RunningJob } from '#core/ports/admin';
 export { oldestRunningJob } from '#core/ports/admin';
 export type { CatalogCommand, CatalogHealth, CatalogModule, CatalogPermission, CatalogPort } from '#core/ports/catalog';
+export type { ModulesPort, ModuleSwitchOutcome, SwitchableModule } from '#core/ports/modules';
 export type { Version, VersionPort } from '#core/ports/version';
 export type { BuildInfo, GithubAuthSummary, PackageIdentity, RepoIdentity } from '#core/version';
 export { UNKNOWN_BUILD, UNKNOWN_GITHUB_AUTH, describeBuild, describeGithubAuth, describeGithubAuthSet, shortSha } from '#core/version';
@@ -959,6 +961,8 @@ export interface PortRegistry {
    * and request-free; it is how a module obtains the `RepoRef` that `.at()` takes.
    */
   readonly repos: ReposPort;
+  /** Which modules are on in which server. */
+  readonly modules: ModulesPort;
 }
 
 /** WHY derived from the registry rather than written twice: adding a port makes it a legal
@@ -985,6 +989,7 @@ export const ALL_CAPABILITIES = [
   'admin',
   'version',
   'repos',
+  'modules',
 ] as const satisfies readonly Capability[];
 
 /** Compile-time completeness check for `ALL_CAPABILITIES`. Never read at runtime. */
