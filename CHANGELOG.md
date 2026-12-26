@@ -6,7 +6,10 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
-## Unreleased (4.0.0)
+## 4.0.0-beta.2
+
+Beta for 4.0.0, published under the npm `next` tag; `latest` stays on 3.0.0. It changes the build
+workflow, so run `guildwright template apply` again; see "Upgrading" at the end of this entry.
 
 ### Only the bot owner appoints approvers
 

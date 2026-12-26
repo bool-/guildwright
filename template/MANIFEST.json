@@ -1,5 +1,5 @@
 {
-  "engineVersion": "4.0.0-beta.1",
+  "engineVersion": "4.0.0-beta.2",
   "files": {
     ".github/claude/agent-settings.json": "45ee422afd40b6652c42c25acf9d231e74679cad3fa0d8c6be8a73a94e9be1a5",
     ".github/scripts/verify_approval.py": "6b841f00fe231979f0072990e9cec85c0beda5e02dd15c13f07842dab0cca0e2",
