@@ -7,8 +7,8 @@
  * edit core, which AGENTS.md forbids. The `catalog` capability is what turns them back into
  * modules that a contributor could have written.
  *
- * Note what this module declares: `['catalog', 'version']`. It cannot read the database, cannot
- * post to Discord outside a reply, cannot spend money. That one line is the whole review.
+ * Note what this module declares: `['catalog', 'version', 'modules']`. It cannot read the database, cannot
+ * post to Discord outside a reply, cannot spend money. It only reads which modules are on in the server. That one line is the whole review.
  *
  * WHY `version` IS HERE AND NOT ON `admin`. Somebody files a bug report and the first question
  * of every triage is "which build is that against?" - and nothing in the process said. The boot
@@ -29,7 +29,8 @@ import { limit } from '#core/ratelimit';
 import { describeBuild, describeGithubAuthSet, type CatalogHealth, type CatalogPort, type VersionPort } from '#core/ports';
 import type { View } from '#core/view';
 
-function helpView(catalog: CatalogPort): View {
+/** Only what works where it was asked: a module that is off in this server is left out. */
+function helpView(catalog: CatalogPort, isOn: (moduleId: string) => boolean): View {
   const byModule = new Map<string, string[]>();
   for (const c of catalog.commands()) {
     const list = byModule.get(c.moduleId) ?? [];
@@ -41,7 +42,7 @@ function helpView(catalog: CatalogPort): View {
     ephemeral: true,
     nodes: [
       { kind: 'heading', text: 'Commands', icon: 'info' },
-      ...catalog.modules().map((m) => {
+      ...catalog.modules().filter((m) => m.quarantineReason !== null || isOn(m.id)).map((m) => {
         // One inline-code span per command, with the slash, so each can be read and copied.
         const commands = (byModule.get(m.id) ?? []).map((name) => mdInlineCode(`/${name}`));
         // A disabled module says why in user terms instead of showing its placeholder summary.
@@ -92,7 +93,7 @@ function statusView(rows: readonly CatalogHealth[], version: VersionPort): View 
 export default defineModule({
   id: 'help',
   summary: 'Show what the bot can do and whether each part is healthy.',
-  capabilities: ['catalog', 'version'],
+  capabilities: ['catalog', 'version', 'modules'],
   config: z.object({}),
   permissions: {},
   publishes: {},
@@ -110,8 +111,8 @@ export default defineModule({
         limit: [limit.perUser(5, 60_000)],
         needs: [],
         ack: 'defer-ephemeral',
-        async handle() {
-          return { kind: 'view', view: helpView(ctx.ports.catalog) };
+        async handle(inv) {
+          return { kind: 'view', view: helpView(ctx.ports.catalog, (id) => ctx.ports.modules.isOn(inv.space.guildId, id)) };
         },
       },
       {
@@ -135,7 +136,7 @@ export default defineModule({
     return {
       commands,
       previews: {
-        help: helpView(ctx.ports.catalog),
+        help: helpView(ctx.ports.catalog, () => true),
         // Rendered at boot through the real compiler, so the build footer cannot be the thing
         // that breaks `/status` during an incident.
         status: statusView(

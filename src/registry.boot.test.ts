@@ -94,7 +94,7 @@ test('the real module tree installs into a registry — i.e. the bot would boot'
     // `tags` is not here: it moved to the module-repo template (RFC-001 PR 1.5), and is booted
     // from there only by the pack-and-install test in src/build.test.ts.
     // `repos` (RFC-001 PR 2.2): `/repo use|show|clear`, which guild routing is configured with.
-    ['access', 'admin', 'builder', 'credentials', 'help', 'ping', 'repos'],
+    ['access', 'admin', 'builder', 'credentials', 'help', 'modules', 'ping', 'repos'],
     'the shipped module roster changed',
   );
   // `/request new`, not `/request`: the flagship gained three siblings (`list`, `cancel`,

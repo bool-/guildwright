@@ -120,6 +120,7 @@ the outcome by polling, which also means a bot that was offline mid-build recove
 | `/credentials set` · `status` · `model` · `clear` | anyone (`credentials.manage`) |
 | `/repo use` · `show` · `clear` — which of several configured repositories a server builds into | the operator (`repos.manage`) / server managers (`repos.view`) |
 | `/tag get` · `/tag set` — not an engine built-in: the worked-example module in the module-repo template (`template/src/modules/tags/`) | anyone / server managers |
+| `/modules list` · `on` · `off` — which modules this server has | server managers (`modules.manage`) |
 | `/help`, `/status` | anyone |
 
 Approving a build (`builder.approve`) is granted to **nobody** by default, because it spends money.

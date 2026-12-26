@@ -885,6 +885,8 @@ function harness(parts: {
   readonly enqueueError?: AppError;
   /** `DISCORD_ALLOWED_GUILD_IDS`. Omitted is unset: every server is routed. */
   readonly allowedGuildIds?: readonly string[];
+  /** Module ids that are off in every server. */
+  readonly off?: readonly string[];
 }): Harness {
   const emitter = new EventEmitter();
   const client = Object.assign(emitter, {
@@ -909,6 +911,7 @@ function harness(parts: {
     clientId: CLIENT_ID,
     ownerId: OWNER_ID,
     allowedGuildIds: parts.allowedGuildIds ?? null,
+    moduleIsOn: (_guildId, moduleId) => parts.off?.includes(moduleId) !== true,
     enqueueJob: (moduleId, job) => {
       if (parts.enqueueError !== undefined) return Err(parts.enqueueError);
       enqueued.push({ moduleId, job });
@@ -1084,6 +1087,49 @@ test('A SERVER NOT IN DISCORD_ALLOWED_GUILD_IDS gets no answer to anything: no h
   served.message(gatewayMessage({ content: '$demo hello' }));
   await until(() => reached.length >= 6, 'every kind to be handled');
   deepStrictEqual([...reached].sort(), ['autocomplete', 'button', 'command', 'form', 'hook', 'select']);
+});
+
+test('A MODULE THAT IS OFF IN A SERVER runs no handler there, and says so where somebody asked', async () => {
+  const clock = fakeClock(START);
+  const trace = tracer(clock);
+  const reached: string[] = [];
+  const run = (what: string) => async () => {
+    reached.push(what);
+    return viewOutcome(what);
+  };
+  const suggest = async (): Promise<readonly AutocompleteChoice[]> => {
+    reached.push('autocomplete');
+    return [];
+  };
+  const registry = registryOf({
+    commands: [['demo ping', { moduleId: 'demo', spec: { ...demoCommand({ name: 'demo ping', ack: 'instant', handle: run('command') }), autocomplete: suggest } }]],
+    actions: [['demo:approve', { moduleId: 'demo', spec: demoAction({ name: 'approve', ack: 'defer', handle: run('button') }) }]],
+    selects: [['demo:approve', { moduleId: 'demo', spec: demoSelect({ name: 'approve', handle: run('select') }) }]],
+    forms: [['demo:brief', { moduleId: 'demo', spec: demoForm({ name: 'brief', fields: ['title'], handle: run('form') }) }]],
+    hooks: [['$demo', { moduleId: 'demo', spec: demoHook({ prefix: '$demo', handle: run('hook') }) }]],
+  });
+  const at = clock.now();
+  const everyKind = (): readonly Record<string, unknown>[] => [
+    commandInteraction(trace, { name: 'demo ping', createdTimestamp: at }),
+    componentInteraction(trace, 'button', { customId: cardId('approve'), createdTimestamp: at }),
+    componentInteraction(trace, 'select', { customId: cardId('approve'), createdTimestamp: at, values: ['a'] }),
+    modalInteraction(trace, { customId: cardId('brief'), createdTimestamp: at, values: { title: 't' } }),
+    autocompleteInteraction({ name: 'demo ping', option: 'x', partial: '' }),
+  ];
+
+  const off = harness({ registry, clock, off: ['demo'] });
+  for (const i of everyKind()) off.deliver(i);
+  off.message(gatewayMessage({ content: '$demo hello' }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  deepStrictEqual(reached, []);
+  strictEqual(trace.names().length, 4, 'command, button, select and form are refused; autocomplete and the message are not answered');
+  strictEqual(off.discord.posted.length, 0);
+  off.router.detach();
+
+  const other = harness({ registry, clock, off: ['another'] });
+  for (const i of everyKind()) other.deliver(i);
+  other.message(gatewayMessage({ content: '$demo hello' }));
+  await until(() => reached.length >= 6, 'every kind to be handled');
 });
 
 test('an interaction kind outside the module contract is ignored, not thrown', async () => {

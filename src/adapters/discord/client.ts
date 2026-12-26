@@ -885,7 +885,7 @@ function canonical(value: unknown): unknown {
  * WHY at all: a global `PUT` is rate limited to a handful per day, and a restart loop that
  * re-registers every boot burns that budget and can leave the command list empty for minutes.
  */
-export function commandDigest(payloads: readonly CommandPayload[]): string {
+export function commandDigest(payloads: readonly Omit<CommandPayload, 'contexts' | 'integration_types'>[]): string {
   const sorted = [...payloads].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return createHash('sha256').update(JSON.stringify(canonical(sorted))).digest('hex');
 }
@@ -924,7 +924,7 @@ export function deployScope(clientId: string, guildId: string | null): string {
 export interface CommandDeployIO {
   put(route: `/${string}`, body: unknown): Promise<void>;
   readonly clientId: string;
-  /** A development guild deploys instantly; `null` deploys globally. */
+  /** One server's own list, applied at once; `null` deploys globally. */
   readonly guildId: string | null;
   readonly store: CommandSyncStore;
   readonly logger: LoggerPort;
@@ -940,17 +940,19 @@ export function restPut(client: Client): (route: `/${string}`, body: unknown) =>
 /**
  * Deploy the command list, and only when it changed.
  *
- * GUILD-SCOPED vs GLOBAL: a guild deployment is visible immediately, which is what a
- * development guild is for; a global deployment propagates over up to an hour. So dev passes a
- * guild id and production does not, and the digest is stored per scope so switching between
- * them does not skip a needed deployment.
+ * GUILD-SCOPED vs GLOBAL: built-ins are deployed globally, which can take up to an hour to show.
+ * Each server's own modules are deployed to that server, which is immediate (`guild-commands.ts`);
+ * a development guild gets the built-ins that way too. The digest is stored per scope.
  */
 export async function deployCommands(
   io: CommandDeployIO,
   commands: readonly DeployableCommand[],
 ): Promise<Result<DeployReport, AppError>> {
-  const payloads = buildCommandPayloads(commands);
-  if (!payloads.ok) return payloads;
+  const built = buildCommandPayloads(commands);
+  if (!built.ok) return built;
+  // Discord documents these two fields for global commands only.
+  const payloads =
+    io.guildId === null ? built : Ok(built.value.map(({ contexts: _contexts, integration_types: _types, ...rest }) => rest));
 
   const scope = deployScope(io.clientId, io.guildId);
   const digest = commandDigest(payloads.value);
