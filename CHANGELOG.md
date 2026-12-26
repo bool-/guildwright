@@ -6,7 +6,10 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 `BREAKING:`. New optional behaviour is a minor version. To upgrade a module repository, see
 `docs/SETUP.md` section 10.
 
-## Unreleased (4.0.0-beta.3)
+## 4.0.0-beta.3
+
+Beta for 4.0.0, published under the npm `next` tag; `latest` stays on 3.0.0. The build workflow is
+unchanged since 4.0.0-beta.2.
 
 ### Each server has its own modules
 
