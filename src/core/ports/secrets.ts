@@ -23,7 +23,7 @@
  *  (1) "The build spent the wrong person's subscription." `EnvironmentName` selects which
  *      credentials a workflow run gets to spend, so it is an AUTHORIZATION INPUT, not a label.
  *      It is branded and mintable only through `toEnvironmentName`, whose regex admits exactly
- *      `ai-agent` and `user-<17-20 digit snowflake>`. A free-form string - a user id that is
+ *      `ai-agent` and `user-<32 hex characters>`. A free-form string - a user id that is
  *      really `../ai-agent`, an empty string, a name assembled from unvalidated text - does not
  *      typecheck at the call site.
  *
@@ -48,6 +48,7 @@
 import type { Result } from '#core/result';
 import { Err, Ok } from '#core/result';
 import type { AppError } from '#core/errors';
+import type { UserId } from '#core/ids';
 import { errors } from '#core/errors';
 // TYPE-ONLY, and it has to be: `#core/config` imports the branded constructors from
 // `#core/ports`, so a VALUE import here would close a runtime cycle. `import type` is erased
@@ -87,7 +88,7 @@ export type EnvironmentName = string & { readonly [SECRETS_BRAND]: 'EnvironmentN
  */
 export const AI_AGENT_ENVIRONMENT = 'ai-agent';
 
-/** Prefix for a per-user environment. The suffix is a Discord snowflake, nothing else. */
+/** Prefix for a per-user environment. The suffix is random; it is never a Discord id. */
 export const USER_ENVIRONMENT_PREFIX = 'user-';
 
 /**
@@ -95,11 +96,11 @@ export const USER_ENVIRONMENT_PREFIX = 'user-';
  *
  * WHY it is one anchored alternation rather than two checks: a name is either the operator's
  * environment or exactly one user's, and expressing that as a single regex means there is no
- * third branch for a future edit to add by accident. The `\d{17,20}` bound is the Discord
- * snowflake range - the same one `#core/ids` uses - so `user-` followed by anything else
- * (a path traversal, a username, an empty id) is not representable.
+ * third branch for a future edit to add by accident. The suffix is exactly 32 hex characters, so
+ * `user-` followed by anything else (a path traversal, a username, an empty id) is not
+ * representable - and neither is a Discord id, which is 17 to 20 digits.
  */
-const ENVIRONMENT_NAME_RE = /^(?:ai-agent|user-\d{17,20})$/u;
+const ENVIRONMENT_NAME_RE = /^(?:ai-agent|user-[0-9a-f]{32})$/u;
 
 /** WHY a predicate and not a cast: the regex IS the evidence for the brand. */
 function isEnvironmentName(value: string): value is EnvironmentName {
@@ -110,8 +111,8 @@ function isEnvironmentName(value: string): value is EnvironmentName {
  * The ONLY constructor for `EnvironmentName`.
  *
  * The `nextStep` is aimed at an admin rather than the user, because a user cannot cause this:
- * every path that builds a name does so from an id Discord gave us, so a rejection here means
- * the bot assembled a name from something unexpected.
+ * the bot mints every name itself, so a rejection here means it assembled one from something
+ * unexpected.
  */
 export function toEnvironmentName(value: string): Result<EnvironmentName, AppError> {
   return isEnvironmentName(value)
@@ -120,20 +121,9 @@ export function toEnvironmentName(value: string): Result<EnvironmentName, AppErr
         errors.validation(
           'environment',
           'That is not an environment this bot may use.',
-          'Report this to an admin: an environment name must be "ai-agent" or "user-" plus a Discord user id.',
+          'Report this to an admin: an environment name must be "ai-agent" or "user-" plus 32 hex characters.',
         ),
       );
-}
-
-/**
- * The environment that holds one Discord user's credential.
- *
- * WHY the id is validated here rather than trusted: this is the join between a Discord
- * identity and a GitHub authorization boundary, and it is the exact place where a mistyped or
- * attacker-chosen id would silently redirect somebody else's spending.
- */
-export function userEnvironmentName(discordUserId: string): Result<EnvironmentName, AppError> {
-  return toEnvironmentName(`${USER_ENVIRONMENT_PREFIX}${discordUserId}`);
 }
 
 /**
@@ -292,6 +282,13 @@ export interface EnvironmentListing {
  */
 export interface SecretsPort {
   /**
+   * The environment that holds one person's credential. The name is random and says nothing about
+   * whose it is, because anybody who can read the repository can list it. Synchronous and local:
+   * it does not say whether the environment exists on GitHub.
+   */
+  environmentFor(userId: UserId): EnvironmentName;
+
+  /**
    * Create the environment if absent. Idempotent.
    *
    * WHY it is a separate call rather than something `put` does implicitly: creating an
@@ -359,6 +356,13 @@ export interface SecretsPort {
    * the flagship command by a failure that was not theirs.
    */
   deleteEnvironment(name: EnvironmentName): Promise<Result<boolean, AppError>>;
+
+  /**
+   * Delete `user-<discord id>`, the environment releases before 4.0.0-beta.2 kept this person's
+   * credential in. Nothing reads it any more, but it still holds the credential and still shows the
+   * id. Answers like `deleteEnvironment`.
+   */
+  deleteOldEnvironment(userId: UserId): Promise<Result<boolean, AppError>>;
 }
 
 /** Short alias, matching `Audit`, `Builds` and `Chat`. */

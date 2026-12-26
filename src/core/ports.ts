@@ -37,7 +37,7 @@ import type { DbPort } from '#core/ports/db';
 import type { AuditPort } from '#core/ports/audit';
 import type { CatalogPort } from '#core/ports/catalog';
 import type { AccessPort } from '#core/ports/access';
-import type { SecretsPort } from '#core/ports/secrets';
+import type { EnvironmentName, SecretsPort } from '#core/ports/secrets';
 import type { AdminPort } from '#core/ports/admin';
 import type { VersionPort } from '#core/ports/version';
 import type { RepoScoped, ReposPort } from '#core/ports/repos';
@@ -62,7 +62,6 @@ export {
   isUserEnvironment,
   toEnvironmentName,
   toSecretName,
-  userEnvironmentName,
 } from '#core/ports/secrets';
 export type { DiscordPermission } from '#core/permissions';
 export type {
@@ -739,6 +738,12 @@ export interface BuildsPort {
   findRunReport(issueNumber: number, runId: number): Promise<Result<RunReport | null, AppError>>;
 
   /**
+   * The build environment of one person: the same name `SecretsPort.environmentFor` gives, so the
+   * credential `/credentials set` stored is the one a build spends.
+   */
+  environmentFor(userId: UserId): EnvironmentName;
+
+  /**
    * Which paying secrets an environment holds. Names only; see `EnvironmentCredentials`.
    *
    * WHY THE BOT ASKS AT ALL, instead of dispatching and finding out: an environment that holds
@@ -762,7 +767,7 @@ export interface BuildsPort {
    * `null` when they never chose one, when the environment does not exist, or when it holds a name
    * that is no longer offered. Written by `SecretsPort.setDefaultModel`.
    *
-   * Like `environmentCredentials`, it refuses a name `buildEnvironmentName` could not have built.
+   * Like `environmentCredentials`, it refuses a name the bot could not have minted.
    */
   defaultModel(environmentName: string): Promise<Result<BuildModel | null, AppError>>;
 
@@ -813,7 +818,7 @@ export interface BuildsPort {
     readonly approvalId: string;
     readonly issueNumber: number;
     readonly bodySha256: string;
-    /** Exactly the string sent as the `environment_name` input. Built by `buildEnvironmentName`. */
+    /** Exactly the string sent as the `environment_name` input: `environmentFor`, or the shared one. */
     readonly environmentName: string;
     /** Exactly the string sent as the `model` input: a full id from `buildModelId`. */
     readonly model: string;

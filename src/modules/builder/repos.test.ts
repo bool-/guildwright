@@ -18,7 +18,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
-import { fakeRepoSet } from '#testing/fakes';
+import { fakeEnvironmentName, fakeRepoSet } from '#testing/fakes';
 import { Err } from '#core/result';
 import { errors } from '#core/errors';
 import { newApprovalId, toGuildId, type GuildId } from '#core/ids';
@@ -360,7 +360,7 @@ test('PAYER READS THE ROW\'S REPOSITORY: a credential only in events pays for an
     assert.ok(events !== undefined);
     // The requester stored a credential in events (where this request was filed) and nothing in
     // main (where the guild is linked NOW). With the gate on, main would refuse.
-    h.builds.environments.delete(`user-${REQUESTER}`);
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
     const id = seedDispatching(h.repo, 42, 'events');
 
     const outcome = await h.build.run(payloadFor(id, 42), runtime());
@@ -370,7 +370,7 @@ test('PAYER READS THE ROW\'S REPOSITORY: a credential only in events pays for an
 
     const row = h.audit.entries.find((e) => e.action === 'builder.dispatch.environment');
     assert.ok(row !== undefined, 'billing attribution is written before the spend');
-    assert.equal(row.detail['environmentName'], `user-${REQUESTER}`);
+    assert.equal(row.detail['environmentName'], fakeEnvironmentName(REQUESTER));
     assert.equal(row.detail['byo'], true);
     assert.equal(row.detail['repo'], 'acme/events-modules', 'and it names the repository whose environment pays (RFC-001 8.3)');
   } finally {
@@ -385,7 +385,7 @@ test('PAYER READS THE ROW\'S REPOSITORY: a credential only in the guild\'s CURRE
     const events = h.neighbours['events'];
     assert.ok(events !== undefined);
     // The opposite: stored in main (the guild's link now), nothing in events (the row's).
-    events.builds.environments.delete(`user-${REQUESTER}`);
+    events.builds.environments.delete(fakeEnvironmentName(REQUESTER));
     const id = seedDispatching(h.repo, 42, 'events');
 
     const outcome = await h.build.run(payloadFor(id, 42), runtime());
@@ -403,7 +403,7 @@ test('FRONT DOOR: credentials are read in the LINKED repository - only one in ma
   try {
     const events = h.neighbours['events'];
     assert.ok(events !== undefined);
-    events.builds.environments.delete(`user-${REQUESTER}`);
+    events.builds.environments.delete(fakeEnvironmentName(REQUESTER));
 
     const out = await requestForm(h).handle(submission());
     assert.equal(out.kind, 'view', 'filed (sponsoring, 2.2), not refused');

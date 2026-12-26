@@ -18,7 +18,7 @@ import { Ok } from '#core/result';
 import type { AppError } from '#core/errors';
 import { toGitRef, toWorkflowFile } from '#core/ports';
 import { actionsToken, renderActionsToken } from '#core/text';
-import { fakeClock, fakeLogger } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger } from '#testing/fakes';
 import { stubFetch, type RecordedRequest, type StubResponse } from '#testing/http';
 import { createGithubAdapter, type GithubAdapter, type GithubAdapterInput } from '#adapters/github/index';
 import { createContainment, unverifiedWarning, type ProbeId } from '#adapters/github/containment';
@@ -63,6 +63,7 @@ async function boot(
     clock: fakeClock(),
     logger: fakeLogger(),
     approvalHmacKey: secret(HMAC_KEY),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     ...branded(),
     allowPublicTargetRepo: over.allowPublicTargetRepo ?? false,
     builder: over.builder === undefined ? { requireOwnCredentials: true } : over.builder,
@@ -392,7 +393,7 @@ test('a mis-cased .env starts with a notice, and approvals are signed with GitHu
     approvalId: '00000000-0000-4000-8000-000000000000',
     issueNumber: 7,
     bodySha256: 'f'.repeat(64),
-    environmentName: 'user-111111111111111111',
+    environmentName: 'user-11111111111111111111111111111111',
     model: 'claude-sonnet-5-6',
     issuedAtSec: 1_700_000_000,
   };
@@ -420,6 +421,7 @@ test('the wire: a refusal through the REAL client asks exactly the documented ro
     clock: fakeClock(),
     logger: fakeLogger(),
     approvalHmacKey: secret(HMAC_KEY),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     ...branded(),
     allowPublicTargetRepo: false,
     builder: { requireOwnCredentials: true },

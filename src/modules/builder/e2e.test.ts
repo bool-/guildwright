@@ -73,6 +73,7 @@ import {
   type UserId,
 } from '#core/ids';
 import {
+  fakeEnvironmentName,
   fakeAccess,
   fakeAudit,
   fakeBuilds,
@@ -299,7 +300,7 @@ function world(rawConfig: unknown = {}): World {
 /** Bring-your-own-credentials, satisfied - the state a requester reaches by running
  *  `/credentials set`. The branch where they have NOT is its own test below. */
 function fund(w: World, who = REQUESTER): void {
-  w.builds.environments.set(`user-${who}`, ['ANTHROPIC_API_KEY']);
+  w.builds.environments.set(fakeEnvironmentName(who), ['ANTHROPIC_API_KEY']);
 }
 
 function runtime(attempt = 1, deadlineAtMs = NOW + 6 * HOUR): JobRuntime {
@@ -588,7 +589,7 @@ test('THE WHOLE LIFECYCLE: submit -> approve -> dispatch -> poll -> PR -> notifi
     // second way to build the value, which is exactly what the type exists to prevent.
     assert.deepEqual(
       inputs['environment_name'],
-      actionsToken.buildEnvironment(REQUESTER),
+      actionsToken.buildEnvironment(fakeEnvironmentName(REQUESTER)),
       'the build is funded by the REQUESTER’s environment, not the operator’s shared one',
     );
     assert.deepEqual(

@@ -37,7 +37,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import type { DbPort, SqlQuery } from '#core/ports/db';
 import { openSqlite } from '#adapters/sqlite/db';
 import { buildRepo, type BuildRepo, type NewBuildRow } from '#modules/builder/rows';
-import { fakeRepoSet } from '#testing/fakes';
+import { fakeEnvironmentName, fakeRepoSet } from '#testing/fakes';
 
 /** Where the builder's own migrations live, for the bare-database test at the end. */
 const BUILDER_MIGRATIONS = 'src/modules/builder/migrations';
@@ -74,7 +74,7 @@ const FIFTH = '444444444444444444';
 /** Bring-your-own-credentials, satisfied for everybody in the burst. */
 function fundEveryone(h: Harness): void {
   for (const who of [REQUESTER, SECOND, THIRD, FOURTH, FIFTH]) {
-    h.builds.environments.set(`user-${who}`, ['ANTHROPIC_API_KEY']);
+    h.builds.environments.set(fakeEnvironmentName(who), ['ANTHROPIC_API_KEY']);
   }
 }
 

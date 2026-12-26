@@ -30,9 +30,9 @@ import { toRepositoryVariable } from '#core/ports';
 import { createGithubClient } from '#adapters/github/client';
 import { operatorMessage, userMessage } from '#core/errors';
 import { toGitRef, toWorkflowFile } from '#core/ports';
-import { SHARED_BUILD_ENVIRONMENT, actionsToken, buildEnvironmentName, parseHttpsUrl, renderActionsToken } from '#core/text';
+import { SHARED_BUILD_ENVIRONMENT, actionsToken, parseHttpsUrl, renderActionsToken } from '#core/text';
 import { secret } from '#core/config';
-import { fakeClock, fakeLogger } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger } from '#testing/fakes';
 import { stubFetch, type RecordedRequest, type StubResponse } from '#testing/http';
 
 const TOKEN = `ghp_${'C'.repeat(36)}`;
@@ -236,6 +236,7 @@ function buildsAdapter(responder: (req: RecordedRequest, i: number) => StubRespo
     clock: fakeClock(NOW),
     logger: fakeLogger(),
     approvalHmacKey: secret(APPROVAL_KEY),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     workflowFile: workflowFile(),
     ref: gitRef(),
   });
@@ -510,6 +511,7 @@ test('the token signs the repository as GitHub spells it, read at signing time',
     clock: fakeClock(NOW),
     logger: fakeLogger(),
     approvalHmacKey: secret(APPROVAL_KEY),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     workflowFile: workflowFile(),
     ref: gitRef(),
     repositoryName: () => spelling.current,
@@ -552,8 +554,8 @@ test('a different ENVIRONMENT produces a different token, which is the billing b
   const sign = (environmentName: string): string =>
     renderActionsToken(port.signApproval({ ...SIGN_BASE, environmentName }));
 
-  const mine = sign(buildEnvironmentName('111111111111111111'));
-  const theirs = sign(buildEnvironmentName('222222222222222222'));
+  const mine = sign(fakeEnvironmentName('111111111111111111'));
+  const theirs = sign(fakeEnvironmentName('222222222222222222'));
   const shared = sign(SHARED_BUILD_ENVIRONMENT);
 
   assert.notEqual(mine, theirs, 'redirecting the bill to another user must invalidate the token');
@@ -591,16 +593,16 @@ test('environmentCredentials reads NAMES off the environment secrets endpoint', 
     },
   }));
 
-  const r = await port.environmentCredentials('user-111111111111111111');
+  const r = await port.environmentCredentials('user-11111111111111111111111111111111');
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.value.exists, true);
-  assert.equal(r.value.environmentName, 'user-111111111111111111');
+  assert.equal(r.value.environmentName, 'user-11111111111111111111111111111111');
   assert.deepEqual(r.value.credentials, ['CLAUDE_CODE_OAUTH_TOKEN']);
 
   const url = stub.requests[0]?.url ?? '';
   assert.ok(
-    url.includes('/repos/o/r/environments/user-111111111111111111/secrets'),
+    url.includes('/repos/o/r/environments/user-11111111111111111111111111111111/secrets'),
     `the environment secrets endpoint must be the one called, got ${url}`,
   );
 });
@@ -609,7 +611,7 @@ test('a 404 means "no environment", not an error - that is what selects the shar
   // As an AppError, the ordinary case (a user who never configured anything) would fail the
   // build; and "exists but empty" - which must NOT fall back - would be indistinguishable.
   const { port } = buildsAdapter(() => ({ status: 404, body: { message: 'Not Found' } }));
-  const r = await port.environmentCredentials('user-111111111111111111');
+  const r = await port.environmentCredentials('user-11111111111111111111111111111111');
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.value.exists, false);
@@ -658,7 +660,7 @@ test('environmentCredentials refuses a name the bot could not have built', async
   // The name becomes a REST path segment. Nothing reaches this port from user input today, and
   // this is what keeps that true if a future caller is less careful.
   const { port, stub } = buildsAdapter(() => ({ status: 200, body: { total_count: 0, secrets: [] } }));
-  for (const bad of ['production', '../../ai-agent', 'user-abc', 'user-', '']) {
+  for (const bad of ['production', '../../ai-agent', 'user-abc', 'user-111111111111111111', 'user-', '']) {
     const r = await port.environmentCredentials(bad);
     assert.equal(r.ok, false, `${bad} must be refused`);
   }
@@ -667,8 +669,8 @@ test('environmentCredentials refuses a name the bot could not have built', async
 
 test('defaultModel reads the variable next to the credential, and refuses a name the bot could not have built', async () => {
   const { port, stub } = buildsAdapter(() => ({ status: 200, body: { name: 'GUILDWRIGHT_MODEL', value: 'opus' } }));
-  assert.deepEqual(await port.defaultModel('user-111111111111111111'), { ok: true, value: 'opus' });
-  assert.ok(stub.requests[0]?.url.endsWith('/environments/user-111111111111111111/variables/GUILDWRIGHT_MODEL'));
+  assert.deepEqual(await port.defaultModel('user-11111111111111111111111111111111'), { ok: true, value: 'opus' });
+  assert.ok(stub.requests[0]?.url.endsWith('/environments/user-11111111111111111111111111111111/variables/GUILDWRIGHT_MODEL'));
 
   assert.equal((await port.defaultModel('../../ai-agent')).ok, false);
   assert.equal(stub.requests.length, 1, 'refused without touching the network');
@@ -699,7 +701,7 @@ test('the TypeScript signer and the Python verifier agree on the wire format', a
   const requestId = '01JBXR4T9K2M8N7P6Q5R4S3T2V';
   const approvalId = '0f8fad5b-d9cb-469f-a165-70867728950e';
   const issueNumber = 42;
-  const environmentName = buildEnvironmentName('111111111111111111');
+  const environmentName = fakeEnvironmentName('111111111111111111');
   const model = 'claude-sonnet-5-6';
   const issuedAtSec = 1_700_000_000;
 
@@ -782,7 +784,7 @@ test('the TypeScript signer and the Python verifier agree on the wire format', a
   // with the same separator. Nothing but running both catches a drift here — a disagreement
   // fails on every real dispatch, while somebody watches an approval card.
   assert.throws(
-    () => verify({ ENVIRONMENT_NAME: buildEnvironmentName('222222222222222222') }),
+    () => verify({ ENVIRONMENT_NAME: fakeEnvironmentName('222222222222222222') }),
     'the verifier must reject an approval re-pointed at another user\'s credentials',
   );
 

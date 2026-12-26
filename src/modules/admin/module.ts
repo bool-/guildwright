@@ -83,7 +83,7 @@ const SAMPLE_ROWS: readonly AuditRecord[] = [
     actorId: '200000000000000001',
     guildId: '100000000000000001',
     decisionLayer: 'L1-allowlist',
-    detail: { requestId: 'rq_01H8', issue: 41, environment: 'user-200000000000000002' },
+    detail: { requestId: 'rq_01H8', issue: 41, environment: 'user-0123456789abcdef0123456789abcdef' },
   },
   {
     id: 3,

@@ -62,6 +62,27 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
 - BREAKING: `template/.env.example` documents `DISCORD_ALLOWED_GUILD_IDS`, `template/README.md` says
   who can grant `builder.approve`, and `template/AGENTS.md` documents `grantableBy`.
 
+### Discord ids stay out of GitHub
+
+- **BREAKING: everybody who stored a credential runs `/credentials set` once more**, and
+  `/credentials model` if they had chosen a default. GitHub cannot copy a stored credential. Until
+  then their requests are filed as if they had none. With `requireOwnCredentials` off, their builds run
+  on the shared `ai-agent` credential in the meantime, so the operator pays.
+- **A person's GitHub environment now has a random name**, `user-` plus 32 hex characters, instead
+  of `user-<discord id>`. Anybody who can read the repository can list environment names, and every
+  build log prints one, so on a public repository the old name showed whose Discord account was
+  behind each build. Only the bot's database knows whose environment it is
+  (core migration `0004_user_environments.sql`), so back it up.
+- **`/credentials set` and `/credentials clear` delete the old environment** of the person who runs
+  them. Old build logs and deployment records keep the old name until you delete them.
+- The approval MAC is unchanged. It signs the environment name, whatever that is.
+- BREAKING: `BuildsPort.environmentFor`, `SecretsPort.environmentFor` and
+  `SecretsPort.deleteOldEnvironment` are new required methods. `buildEnvironmentName` and
+  `userEnvironmentName` are gone, and `actionsToken.buildEnvironment` takes an environment name.
+- BREAKING: `template/.github/workflows/agent-implement-request.yml` accepts only the new names, and
+  a comment in `template/.github/scripts/verify_approval.py` changed. Run
+  `guildwright template apply` in each module repository.
+
 ### Upgrading
 
 1. From the `DISCORD_OWNER_ID` account, run `/access list` in each server that builds, and
@@ -76,6 +97,10 @@ inputs, the approval MAC, or any file under `template/` is a **major** version a
    because it has no approver on record. Approve or reject them.
 4. Set `DISCORD_ALLOWED_GUILD_IDS` to every server you mean to serve, including those you linked with
    `/repo use`, and restart (`docs/SETUP.md` section 3). List only servers the bot is in.
+5. Merge the `guildwright template apply` result and restart the bot together, with no build running.
+   In between, builds are refused as drifted.
+6. Ask everybody who had stored a credential to run `/credentials set` again. Then delete any
+   `user-<discord id>` environment that is left (repository Settings, Environments).
 
 ## 4.0.0-beta.1
 

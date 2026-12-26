@@ -48,6 +48,7 @@ export const CORE_TABLES = {
   jobs: 'jobs',
   settings: 'settings',
   access: 'access',
+  userEnvironments: 'user_environments',
 } as const;
 
 /**

@@ -23,11 +23,11 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { CREDENTIALS_NEXT_STEP, resolveBuildPayer } from '#modules/builder/module';
-import { SHARED_BUILD_ENVIRONMENT, buildEnvironmentName } from '#core/text';
+import { SHARED_BUILD_ENVIRONMENT } from '#core/text';
 import { Err, Ok, type Result } from '#core/result';
 import { errors, userMessage, type AppError } from '#core/errors';
 import type { BuildCredentialName, EnvironmentCredentials } from '#core/ports';
-import { fakeBuilds } from '#testing/fakes';
+import { fakeEnvironmentName, fakeBuilds } from '#testing/fakes';
 
 const REQUESTER = '111111111111111111';
 const OTHER = '222222222222222222';
@@ -36,6 +36,7 @@ const OTHER = '222222222222222222';
 function credentials(seed: Readonly<Record<string, readonly BuildCredentialName[]>>) {
   const asked: string[] = [];
   const builds = {
+    environmentFor: fakeEnvironmentName,
     async environmentCredentials(environmentName: string): Promise<Result<EnvironmentCredentials, AppError>> {
       asked.push(environmentName);
       const found = seed[environmentName];
@@ -51,7 +52,7 @@ function credentials(seed: Readonly<Record<string, readonly BuildCredentialName[
 
 test('a user with their own credential pays for their own build', async () => {
   const { builds, asked } = credentials({
-    [buildEnvironmentName(REQUESTER)]: ['ANTHROPIC_API_KEY'],
+    [fakeEnvironmentName(REQUESTER)]: ['ANTHROPIC_API_KEY'],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
 
@@ -59,8 +60,7 @@ test('a user with their own credential pays for their own build', async () => {
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.value, REQUESTER, 'the requester funds it');
-  assert.equal(buildEnvironmentName(r.value), 'user-111111111111111111');
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER)], 'and the shared environment is not even read');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER)], 'and the shared environment is not even read');
 });
 
 test('a subscription token counts exactly as much as an API key', async () => {
@@ -68,7 +68,7 @@ test('a subscription token counts exactly as much as an API key', async () => {
   // whichever exists resolve. A check that only recognised ANTHROPIC_API_KEY would move every
   // Pro/Max subscriber back onto the operator's bill without a word.
   const { builds } = credentials({
-    [buildEnvironmentName(REQUESTER)]: ['CLAUDE_CODE_OAUTH_TOKEN'],
+    [fakeEnvironmentName(REQUESTER)]: ['CLAUDE_CODE_OAUTH_TOKEN'],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
   const r = await resolveBuildPayer(builds, REQUESTER, false);
@@ -84,8 +84,7 @@ test('a user who never configured anything falls back to the shared environment'
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.value, null, 'null means the operator pays');
-  assert.equal(buildEnvironmentName(r.value), SHARED_BUILD_ENVIRONMENT);
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER), SHARED_BUILD_ENVIRONMENT], 'their own first, then the shared one');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER), SHARED_BUILD_ENVIRONMENT], 'their own first, then the shared one');
 });
 
 test('an EMPTY user environment fails the build instead of silently billing the operator', async () => {
@@ -94,7 +93,7 @@ test('an EMPTY user environment fails the build instead of silently billing the 
   // deleted. Falling back would charge the operator for a build the user offered to pay for and
   // would never surface anywhere.
   const { builds } = credentials({
-    [buildEnvironmentName(REQUESTER)]: [],
+    [fakeEnvironmentName(REQUESTER)]: [],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
 
@@ -124,6 +123,7 @@ test('a GitHub failure is reported as retryable, never as "no credentials"', asy
   // A 500 treated as "this user has nothing" would quietly move their build onto the shared
   // bill; treated as terminal it would burn an approved request over a blip.
   const builds = {
+    environmentFor: fakeEnvironmentName,
     async environmentCredentials(): Promise<Result<EnvironmentCredentials, AppError>> {
       return Err(errors.upstream('github', 500, 'Try again in a minute.'));
     },
@@ -161,6 +161,7 @@ test('a GitHub failure is reported as retryable, never as "no credentials"', asy
 function refuses(error: AppError) {
   const asked: string[] = [];
   const builds = {
+    environmentFor: fakeEnvironmentName,
     async environmentCredentials(environmentName: string): Promise<Result<EnvironmentCredentials, AppError>> {
       asked.push(environmentName);
       return Err(error);
@@ -179,7 +180,7 @@ test('a token without the Environments permission still builds: the operator pay
   assert.equal(r.ok, true, 'a missing OPTIONAL permission must cost the optional feature, not every build');
   if (!r.ok) return;
   assert.equal(r.value, null, 'the operator pays — which is where a user who brought nothing belonged anyway');
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER), SHARED_BUILD_ENVIRONMENT], 'both reads are still attempted');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER), SHARED_BUILD_ENVIRONMENT], 'both reads are still attempted');
 });
 
 test('a 401 degrades the same way, and a 500 still does not', async () => {
@@ -197,7 +198,7 @@ test('degrading is not a way to dodge paying: a readable credential still charge
   // If the bot CAN read the user's environment, the answer it gets is the answer. This fails if
   // the permission branch ever starts swallowing a successful read.
   const { builds } = credentials({
-    [buildEnvironmentName(REQUESTER)]: ['CLAUDE_CODE_OAUTH_TOKEN'],
+    [fakeEnvironmentName(REQUESTER)]: ['CLAUDE_CODE_OAUTH_TOKEN'],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
   const r = await resolveBuildPayer(builds, REQUESTER, false);
@@ -209,7 +210,7 @@ test('an EMPTY user environment still fails even though a refused read degrades'
   // is empty" is the user's own revoked key and stays a hard failure, or the operator silently
   // picks up a bill for a build somebody else offered to pay for.
   const { builds } = credentials({
-    [buildEnvironmentName(REQUESTER)]: [],
+    [fakeEnvironmentName(REQUESTER)]: [],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
   const r = await resolveBuildPayer(builds, REQUESTER, false);
@@ -217,7 +218,7 @@ test('an EMPTY user environment still fails even though a refused read degrades'
 });
 
 test('a corrupt requester id takes the shared path rather than crashing the job', async () => {
-  // `buildEnvironmentName` THROWS on a non-snowflake, by design. A row written by an older
+  // `environmentFor` takes a parsed id only. A row written by an older
   // deploy must not turn that into an unhandled rejection inside a durable job.
   const { builds, asked } = credentials({ [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'] });
 
@@ -231,7 +232,7 @@ test('a corrupt requester id takes the shared path rather than crashing the job'
 test('one user is never charged for another user’s build', async () => {
   // The selection is keyed on the REQUESTER, and nothing else in the payload can move it.
   const { builds } = credentials({
-    [buildEnvironmentName(OTHER)]: ['ANTHROPIC_API_KEY'],
+    [fakeEnvironmentName(OTHER)]: ['ANTHROPIC_API_KEY'],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
 
@@ -249,7 +250,7 @@ test('the shipped fake models the ordinary install, so a broken selection cannot
   assert.equal(before.ok, true);
   if (before.ok) assert.equal(before.value, null, 'nobody has brought credentials yet');
 
-  builds.environments.set(buildEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
+  builds.environments.set(fakeEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
   const after = await resolveBuildPayer(builds, REQUESTER, false);
   assert.equal(after.ok, true);
   if (after.ok) assert.equal(after.value, REQUESTER, 'and seeding one flips the answer');
@@ -267,7 +268,7 @@ test('the shipped fake models the ordinary install, so a broken selection cannot
 
 test('with the gate on, a user with their own credential still pays for their own build', async () => {
   const { builds, asked } = credentials({
-    [buildEnvironmentName(REQUESTER)]: ['ANTHROPIC_API_KEY'],
+    [fakeEnvironmentName(REQUESTER)]: ['ANTHROPIC_API_KEY'],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
 
@@ -275,7 +276,7 @@ test('with the gate on, a user with their own credential still pays for their ow
   assert.equal(r.ok, true, 'the gate refuses freeloaders, not payers');
   if (!r.ok) return;
   assert.equal(r.value, REQUESTER);
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER)], 'and the shared environment is never consulted');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER)], 'and the shared environment is never consulted');
 });
 
 test('with the gate on, a user who brought nothing is refused and the shared environment is NEVER read', async () => {
@@ -288,7 +289,7 @@ test('with the gate on, a user who brought nothing is refused and the shared env
   if (r.ok) return;
   assert.equal(r.error.retryable, false, 'retrying cannot conjure a credential');
   assert.match(userMessage(r.error), /\/credentials set/u, 'and the refusal must say what to do');
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER)], 'ai-agent is not even asked about');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER)], 'ai-agent is not even asked about');
 });
 
 test('with the gate on, credentials that VANISHED between request and approve stop the dispatch', async () => {
@@ -296,7 +297,7 @@ test('with the gate on, credentials that VANISHED between request and approve st
   // environment held a key; by the time an approver clicked, `/credentials clear` had emptied it.
   // Without this the run would start and the operator would quietly pay for it.
   const { builds, asked } = credentials({
-    [buildEnvironmentName(REQUESTER)]: [],
+    [fakeEnvironmentName(REQUESTER)]: [],
     [SHARED_BUILD_ENVIRONMENT]: ['ANTHROPIC_API_KEY'],
   });
 
@@ -305,14 +306,14 @@ test('with the gate on, credentials that VANISHED between request and approve st
   if (r.ok) return;
   assert.equal(r.error.retryable, false, 'a build nobody can fund must not be retried for six hours');
   assert.match(userMessage(r.error), /\/credentials set/u);
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER)], 'and no fallback read happens');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER)], 'and no fallback read happens');
 });
 
 test('with the gate on, both refusals give the same instructions, because they are the same fix', async () => {
   // "You never brought one" and "yours is gone" are different sentences on purpose, but the next
   // step is identical and must not drift between the two arms.
   const never = await resolveBuildPayer(credentials({}).builds, REQUESTER, true);
-  const gone = await resolveBuildPayer(credentials({ [buildEnvironmentName(REQUESTER)]: [] }).builds, REQUESTER, true);
+  const gone = await resolveBuildPayer(credentials({ [fakeEnvironmentName(REQUESTER)]: [] }).builds, REQUESTER, true);
 
   assert.equal(never.ok, false);
   assert.equal(gone.ok, false);
@@ -336,7 +337,7 @@ test('with the gate on, an unreadable environment FAILS CLOSED instead of degrad
   assert.equal(r.error.kind, 'config', 'the bot cannot read environments: that is an operator problem');
   assert.match(r.error.nextStep, /Environments/u, 'and the fix names the permission');
   assert.match(r.error.nextStep, /requireOwnCredentials=false/u, 'or the switch that restores the old behaviour');
-  assert.deepEqual(asked, [buildEnvironmentName(REQUESTER)], 'nothing falls through to the shared environment');
+  assert.deepEqual(asked, [fakeEnvironmentName(REQUESTER)], 'nothing falls through to the shared environment');
 });
 
 test('with the gate on, a blip is still retryable rather than a refusal', async () => {
@@ -368,7 +369,7 @@ test('with the gate on, the shipped fake refuses until the requester brings some
   const before = await resolveBuildPayer(builds, REQUESTER, true);
   assert.equal(before.ok, false, 'a funded operator environment is not a free build');
 
-  builds.environments.set(buildEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
+  builds.environments.set(fakeEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
   const after = await resolveBuildPayer(builds, REQUESTER, true);
   assert.equal(after.ok, true);
   if (after.ok) assert.equal(after.value, REQUESTER, 'and bringing one flips the answer');

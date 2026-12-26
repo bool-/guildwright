@@ -199,6 +199,12 @@ async function githubChecks(
     approvalHmacKey: cfg.github.approvalHmacKey,
     allowPublicTargetRepo: cfg.github.allowPublicTargetRepo,
     builder: builderLoads ? { requireOwnCredentials: builderRequiresOwnCredentials(cfg.modules) } : null,
+    // The doctor stores no credential and starts no build, and it does not open the database.
+    userEnvironments: {
+      nameFor() {
+        throw new Error('the doctor does not look up build environments');
+      },
+    },
     engineVersion,
     gateReference: (r) => readTemplateGateFiles(deps.engineRoot, engineVersion, r.workflowFile),
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),

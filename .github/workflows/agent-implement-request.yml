@@ -91,7 +91,7 @@ on:
         required: true
         type: string
       environment_name:
-        description: "Environment holding the build credentials: ai-agent, or user-<discord user id>"
+        description: "Environment holding the build credentials: ai-agent, or user-<random label>"
         required: true
         type: string
       model:
@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 30
     # WHOSE CREDENTIALS PAY FOR THIS RUN.
     #
-    # `user-<discord-id>` when that person supplied their own Anthropic API key
+    # `user-<random label>` when that person supplied their own Anthropic API key
     # or Claude Code OAuth token; `ai-agent`, the operator's own environment,
     # otherwise. The bot decides, having first asked GitHub which of the two
     # paying secrets each environment actually holds — an environment that holds
@@ -124,7 +124,7 @@ jobs:
     # WITH `modules.builder.requireOwnCredentials` AT ITS DEFAULT (true), the
     # `ai-agent` branch is unreachable from a user request: the bot refuses the
     # `/request` submission and refuses again at dispatch, so every run started
-    # by the bot names `user-<discord-id>`. `ai-agent` remains reachable when an
+    # by the bot names `user-<random label>`. `ai-agent` remains reachable when an
     # operator sets that switch to false, and by a hand-triggered dispatch.
     #
     # `inputs` IS allowed here: the context table permits it on
@@ -176,19 +176,18 @@ jobs:
           set -euo pipefail
           # environment_name FIRST: it decides who pays, so it is checked before
           # anything else is even parsed. The shape is exactly what
-          # `buildEnvironmentName` in src/core/text.ts can produce — the shared
-          # `ai-agent`, or `user-` followed by a Discord snowflake — and anything
-          # else fails closed. A snowflake is digits only, which is why no
-          # separator, dot or slash can appear in an environment name at all.
+          # `isBuildEnvironmentName` in src/core/text.ts accepts — the shared
+          # `ai-agent`, or `user-` followed by 32 random hex characters — and
+          # anything else fails closed, so no separator, dot or slash can appear.
+          # The name is printed below and public on a public repository, so it is
+          # a random label: never a Discord id.
           case "$ENVIRONMENT_NAME" in
             ai-agent)
               ;;
             user-*)
-              USER_ID="${ENVIRONMENT_NAME#user-}"
-              case "$USER_ID" in ''|*[!0-9]*) echo "::error::bad environment_name"; exit 1 ;; esac
-              if [ ${#USER_ID} -lt 17 ] || [ ${#USER_ID} -gt 20 ]; then
-                echo "::error::bad environment_name length"; exit 1
-              fi
+              LABEL="${ENVIRONMENT_NAME#user-}"
+              case "$LABEL" in ''|*[!0-9a-f]*) echo "::error::bad environment_name"; exit 1 ;; esac
+              [ ${#LABEL} -eq 32 ] || { echo "::error::bad environment_name length"; exit 1; }
               ;;
             *)
               echo "::error::bad environment_name"; exit 1
@@ -845,7 +844,7 @@ jobs:
           #
           # WHO STORES THEM: with `modules.builder.requireOwnCredentials` at its default (true),
           # each REQUESTER stores their own through `/credentials set`, which writes them into
-          # that person's `user-<discord-id>` environment. The operator does this too — there is
+          # that person's `user-<random label>` environment. The operator does this too — there is
           # no owner bypass. The `ai-agent` environment holds them only when an operator turns
           # that switch off and chooses to fund the server themselves.
           #

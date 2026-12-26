@@ -15,6 +15,7 @@
  *  - PAT mode still builds the same client, and now warns.
  */
 
+import { fakeEnvironmentName } from '#testing/fakes';
 import { strict as assert } from 'node:assert';
 import { generateKeyPairSync, verify, type KeyObject } from 'node:crypto';
 import { test } from 'node:test';
@@ -152,6 +153,7 @@ function adapterInput(fetchImpl: typeof globalThis.fetch, auth: GithubAdapterInp
     clock: manualClock(NOW),
     logger,
     approvalHmacKey: secret('k'.repeat(48)),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     workflowFile: workflowFile.value,
     ref: ref.value,
     allowPublicTargetRepo: false,

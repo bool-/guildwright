@@ -47,7 +47,7 @@ only an approver can start a run and merge the code.
 
 | Step | Where |
 |---|---|
-| `/credentials set` seals your Anthropic credential into a `user-<your id>` GitHub environment | bot → GitHub |
+| `/credentials set` seals your Anthropic credential into a GitHub environment of your own, under a random name | bot → GitHub |
 | `/request new` opens a modal, with an optional `model:` (Sonnet 5.6 unless you choose); with no credential stored, the request is filed and its card asks for a **sponsor**: anyone with a credential clicks Sponsor to pay | bot |
 | Otherwise it is validated, redacted, and rate-limited | bot |
 | A well-formed GitHub Issue is filed | bot → GitHub |

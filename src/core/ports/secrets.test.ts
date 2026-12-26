@@ -24,7 +24,6 @@ import {
   isUserEnvironment,
   toEnvironmentName,
   toSecretName,
-  userEnvironmentName,
   type SecretsPort,
 } from '#core/ports/secrets';
 import type { AppError } from '#core/errors';
@@ -40,9 +39,9 @@ test('toEnvironmentName admits exactly two shapes', () => {
   assert.equal(agent.ok, true);
   assert.equal(agent.ok && agent.value, 'ai-agent');
 
-  const user = toEnvironmentName('user-123456789012345678');
+  const user = toEnvironmentName('user-0123456789abcdef0123456789abcdef');
   assert.equal(user.ok, true);
-  assert.equal(user.ok && user.value, 'user-123456789012345678');
+  assert.equal(user.ok && user.value, 'user-0123456789abcdef0123456789abcdef');
 });
 
 test('toEnvironmentName rejects everything a bug or an attacker would produce', () => {
@@ -57,10 +56,11 @@ test('toEnvironmentName rejects everything a bug or an attacker would produce', 
     'ai-agent2',
     'user-',
     'user-abc',
-    // 16 digits: below the snowflake floor.
-    'user-1234567890123456',
-    // 21 digits: above the ceiling.
-    'user-123456789012345678901',
+    // A Discord id, the shape before 4.0.0: it must never be written to again.
+    'user-123456789012345678',
+    'user-0123456789abcdef0123456789abcde',
+    'user-0123456789ABCDEF0123456789ABCDEF',
+    'user-0123456789abcdef0123456789abcdef0',
     'user-12345678901234567 8',
     // The one that matters most: a traversal that would select the OPERATOR's environment.
     '../ai-agent',
@@ -83,23 +83,13 @@ test('a rejected environment name never echoes the value it rejected', () => {
   assert.ok(!serialised.includes('sk-ant'), 'the rejected value must not appear in the error');
 });
 
-test('userEnvironmentName validates the Discord id rather than trusting it', () => {
-  const ok = userEnvironmentName('123456789012345678');
-  assert.equal(ok.ok, true);
-  assert.equal(ok.ok && ok.value, 'user-123456789012345678');
-
-  for (const bad of ['', 'abc', '123', '../ai-agent', '12345678901234567890123', '123456789012345678 ']) {
-    assert.equal(userEnvironmentName(bad).ok, false, `user id ${JSON.stringify(bad)} must be rejected`);
-  }
-});
-
 test('agentEnvironment mints the operator environment without a cast', () => {
   assert.equal(agentEnvironment(), AI_AGENT_ENVIRONMENT);
   assert.equal(isUserEnvironment(agentEnvironment()), false);
 });
 
 test('isUserEnvironment separates a user environment from the operator one', () => {
-  const user = userEnvironmentName('123456789012345678');
+  const user = toEnvironmentName('user-0123456789abcdef0123456789abcdef');
   assert.equal(user.ok, true);
   // A cleanup job that deleted `ai-agent` would take the bot's own funding and the approval
   // signing key with it, so this predicate is load-bearing rather than cosmetic.
@@ -198,7 +188,7 @@ test('an Admin API key is refused, not routed', () => {
  * non-empty, the annotation resolve to `never`, and this line stop compiling - which is a
  * conversation in review rather than a security property that quietly evaporates.
  */
-const WRITE_ONLY_METHODS = ['ensureEnvironment', 'put', 'list', 'remove', 'deleteEnvironment'] as const;
+const WRITE_ONLY_METHODS = ['environmentFor', 'ensureEnvironment', 'put', 'list', 'remove', 'deleteEnvironment', 'deleteOldEnvironment'] as const;
 const PORT_HAS_NO_READ_PATH: Exclude<keyof SecretsPort, (typeof WRITE_ONLY_METHODS)[number] | (typeof MODEL_METHODS)[number]> extends never
   ? true
   : never = true;
@@ -214,6 +204,6 @@ const MODEL_READ_IS_CLOSED: Answer<'defaultModel'> extends Result<BuildModel | n
 
 test('SecretsPort exposes no way to read a credential back', () => {
   assert.equal(PORT_HAS_NO_READ_PATH, true);
-  assert.equal(WRITE_ONLY_METHODS.length, 5);
+  assert.equal(WRITE_ONLY_METHODS.length, 7);
   assert.equal(MODEL_READ_IS_CLOSED, true);
 });

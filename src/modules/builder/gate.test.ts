@@ -31,11 +31,12 @@ import type { FormHandlerSpec, FormSubmission, InstalledModule, Outcome, Progres
 import type { FormValues } from '#core/args';
 import { createEventBus } from '#core/events';
 import { errors, userMessage } from '#core/errors';
-import { buildEnvironmentName, renderSafeMarkdown, toEnum, userTextForTest } from '#core/text';
+import { renderSafeMarkdown, toEnum, userTextForTest } from '#core/text';
 import { newCardNonce, newRequestId, toChannelId, toGuildId, toUserId, type ChannelId, type GuildId, type UserId } from '#core/ids';
 import type { SurfaceRef } from '#core/view';
 import type { BuildsPort, IssuesPort } from '#core/ports';
 import {
+  fakeEnvironmentName,
   fakeAccess,
   fakeAudit,
   fakeBuilds,
@@ -176,7 +177,7 @@ function harness(rawConfig: unknown = {}): Harness {
 
 /** Give this user a stored credential, the way `/credentials set` would. */
 function bringACredential(h: Harness, id: string): void {
-  h.builds.environments.set(buildEnvironmentName(id), ['CLAUDE_CODE_OAUTH_TOKEN']);
+  h.builds.environments.set(fakeEnvironmentName(id), ['CLAUDE_CODE_OAUTH_TOKEN']);
 }
 
 /** Everything the module would have created. All of it must be absent on a refusal. */
@@ -292,7 +293,7 @@ test('an API key funds a request exactly as much as a subscription token', async
   // whichever exists resolve. A gate that recognised only one would lock out every Pro/Max
   // subscriber at the front door.
   const h = harness();
-  h.builds.environments.set(buildEnvironmentName(REQUESTER), ['ANTHROPIC_API_KEY']);
+  h.builds.environments.set(fakeEnvironmentName(REQUESTER), ['ANTHROPIC_API_KEY']);
 
   const outcome = await h.form.handle(submission(REQUESTER));
   assert.equal(outcome.kind, 'view');
@@ -303,7 +304,7 @@ test('an EMPTY environment is "cannot pay" too: filed, and the card asks for a s
   // `/credentials clear` deletes the environment; a revoked or hand-deleted secret leaves it
   // present and empty. Both mean "cannot pay".
   const h = harness();
-  h.builds.environments.set(buildEnvironmentName(REQUESTER), []);
+  h.builds.environments.set(fakeEnvironmentName(REQUESTER), []);
 
   const outcome = await h.form.handle(submission(REQUESTER));
 
@@ -409,7 +410,7 @@ function twoRepoHarness(defaultKey: 'main' | 'events' | null) {
   if (!r.ok) throw new Error('unreachable');
   const form = r.value.forms.find((f) => f.name === 'request');
   if (form === undefined) throw new Error('unreachable');
-  for (const k of ['main', 'events'] as const) repos[k].builds.environments.set(buildEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
+  for (const k of ['main', 'events'] as const) repos[k].builds.environments.set(fakeEnvironmentName(REQUESTER), ['CLAUDE_CODE_OAUTH_TOKEN']);
   return { installed: r.value, form, repos, discord };
 }
 

@@ -28,7 +28,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { BUILD_MODEL_IDS } from '#core/models';
-import { SHARED_BUILD_ENVIRONMENT, agentBranchName, buildEnvironmentName, isBuildEnvironmentName } from '#core/text';
+import { SHARED_BUILD_ENVIRONMENT, agentBranchName, isBuildEnvironmentName } from '#core/text';
 
 const WORKFLOW_PATH = '.github/workflows/agent-implement-request.yml';
 const MODULE_PATH = 'src/modules/builder/module.ts';
@@ -147,17 +147,14 @@ test('the workflow re-validates environment_name against the same shape the bot 
   // same set, by running every name the bot can produce past the workflow's own rules.
   assert.match(workflow, /case "\$ENVIRONMENT_NAME" in/u, 'environment_name must be shape-checked');
   assert.match(workflow, /^\s*ai-agent\)$/mu, 'the shared environment must be accepted by name');
-  assert.match(workflow, /USER_ID="\$\{ENVIRONMENT_NAME#user-\}"/u, 'per-user names must be split on the user- prefix');
-  assert.match(workflow, /case "\$USER_ID" in ''\|\*\[!0-9\]\*\)/u, 'the user id must be digits only');
-  assert.match(workflow, /-lt 17 \] \|\| \[ \$\{#USER_ID\} -gt 20 \]/u, 'and 17..20 of them, i.e. a snowflake');
+  assert.match(workflow, /LABEL="\$\{ENVIRONMENT_NAME#user-\}"/u, 'per-user names must be split on the user- prefix');
+  assert.match(workflow, /case "\$LABEL" in ''\|\*\[!0-9a-f\]\*\)/u, 'the label must be lowercase hex only');
+  assert.match(workflow, /\$\{#LABEL\} -eq 32 \]/u, 'and exactly 32 of it, which no Discord id is');
 
-  // The names the bot really produces, proven legal by the rules asserted above.
-  assert.equal(buildEnvironmentName(null), SHARED_BUILD_ENVIRONMENT);
-  assert.equal(buildEnvironmentName('111111111111111111'), 'user-111111111111111111');
-  for (const name of [SHARED_BUILD_ENVIRONMENT, 'user-111111111111111111', 'user-12345678901234567890']) {
+  for (const name of [SHARED_BUILD_ENVIRONMENT, 'user-0123456789abcdef0123456789abcdef']) {
     assert.ok(isBuildEnvironmentName(name), `${name} must be a name both sides accept`);
   }
-  for (const name of ['', 'user-', 'user-abc', 'ai-agent2', 'user-1234567890123456', 'user-111111111111111111/x']) {
+  for (const name of ['', 'user-', 'user-abc', 'ai-agent2', 'user-111111111111111111', 'user-0123456789abcdef0123456789abcdef/x']) {
     assert.ok(!isBuildEnvironmentName(name), `${name} must be refused`);
   }
 });
@@ -322,15 +319,14 @@ function stepAt(name: string): number {
 
 test('the environment the bot signs is the environment the bot dispatches', () => {
   // Signing one string and sending another is rejected on every attempt, and it reads like a
-  // tampered issue body rather than like a bug in this file. Both must derive from the one
-  // function that builds the name.
+  // tampered issue body rather than like a bug in this file. Both must use the one constant.
   assert.ok(
-    moduleSource.includes('const environmentName = buildEnvironmentName(payer.value)'),
-    'the signed name must come from buildEnvironmentName',
+    moduleSource.includes('const environmentName = payer.value === null ? SHARED_BUILD_ENVIRONMENT : gh.builds.environmentFor(payer.value)'),
+    'the signed name must come from the port, never from the Discord id',
   );
   assert.ok(
-    moduleSource.includes('environment_name: actionsToken.buildEnvironment(payer.value)'),
-    'and the dispatched name must be built from the same payer, through the same helper',
+    moduleSource.includes('environment_name: actionsToken.buildEnvironment(environmentName)'),
+    'and the dispatched name must be that same constant',
   );
 });
 
@@ -356,7 +352,7 @@ test('the workflow can pay with either credential, and says so before spending',
 
 test('APPROVAL_HMAC_KEY is documented as a repository secret, not an environment secret', () => {
   // The trap this closes: the key used to live in the `ai-agent` environment. Now that the job
-  // runs in `user-<id>` for anyone with their own credentials, an environment-scoped key is
+  // runs in a per-user environment for anyone with their own credentials, an environment-scoped key is
   // EMPTY in exactly those runs, and the approval gate rejects them all with a key-length error
   // that names nothing relevant.
   assert.match(

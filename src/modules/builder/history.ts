@@ -141,7 +141,7 @@ export interface HistoryPorts extends GithubScopes<HistoryIssues, HistoryBuilds>
  * through `githubForRow`, never "the" repository.
  */
 export type HistoryIssues = Pick<IssuesPort, 'close' | 'appendRevision'> & ReopensIssues;
-export type HistoryBuilds = Pick<BuildsPort, 'environmentCredentials' | 'verifyGates' | 'findPrForBranch'> & CancelsRuns;
+export type HistoryBuilds = Pick<BuildsPort, 'environmentCredentials' | 'environmentFor' | 'verifyGates' | 'findPrForBranch'> & CancelsRuns;
 
 /** Exactly the config these commands read. Kept explicit so the manifest is the only defaults. */
 export interface HistoryConfig {

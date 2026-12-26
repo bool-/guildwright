@@ -10,11 +10,12 @@
  *   4. The dispatch pays from the sponsor's environment, and that is what the approval MAC signs.
  */
 
+import { fakeEnvironmentName } from '#testing/fakes';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 
 import { userMessage } from '#core/errors';
-import { buildEnvironmentName, renderSafeMarkdown } from '#core/text';
+import { renderSafeMarkdown } from '#core/text';
 import { newCardNonce, newRequestId, toCardNonce, type RequestId } from '#core/ids';
 import type { ClickInvocation, JobOutcome, Outcome } from '#core/module';
 import type { View } from '#core/view';
@@ -45,7 +46,7 @@ const STRANGER = '888888888888888888';
 
 /** A requester with no build credentials files a request; returns its id. */
 async function fileUnfunded(h: Harness): Promise<RequestId> {
-  h.builds.environments.delete(buildEnvironmentName(REQUESTER));
+  h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
   const out = await requestForm(h).handle(submission());
   assert.equal(out.kind, 'view', 'filed');
   const row = h.repo.recentForRequester(GUILD, REQUESTER, 1)[0];
@@ -55,7 +56,7 @@ async function fileUnfunded(h: Harness): Promise<RequestId> {
 }
 
 function fund(h: Harness, who: string): void {
-  h.builds.environments.set(buildEnvironmentName(who), ['ANTHROPIC_API_KEY']);
+  h.builds.environments.set(fakeEnvironmentName(who), ['ANTHROPIC_API_KEY']);
 }
 
 function click(h: Harness, id: RequestId, action: 'sponsor' | 'approve' | 'reject', actorId: string, nonceOverride?: string): ClickInvocation {
@@ -239,7 +240,7 @@ test('a sponsored, approved build dispatches into the SPONSOR\'s environment, an
 
     await dispatchPass(h, id);
     assert.equal(h.dispatched.length, 1);
-    const env = buildEnvironmentName(SPONSOR);
+    const env = fakeEnvironmentName(SPONSOR);
     assert.equal(String(h.dispatched[0]?.['environment_name'] ? renderEnv(h.dispatched[0]['environment_name']) : ''), env);
     assert.equal(h.builds.signed.at(-1)?.['environmentName'], env, 'the approval MAC binds the sponsor as payer');
     const audit = h.audit.entries.find((e) => e.action === 'builder.dispatch.environment');
@@ -256,7 +257,7 @@ test('a sponsor whose credential disappears before the dispatch: nothing is disp
     fund(h, SPONSOR);
     viewOf(await press(h, id, 'sponsor', SPONSOR));
     assert.equal((await press(h, id, 'approve', APPROVER)).kind, 'handoff');
-    h.builds.environments.delete(buildEnvironmentName(SPONSOR));
+    h.builds.environments.delete(fakeEnvironmentName(SPONSOR));
 
     const out = await dispatchPass(h, id);
     assert.equal(out.kind, 'failed');
@@ -275,7 +276,7 @@ test('a requester who clears their credential after filing: Approve redraws the 
     const id = h.repo.recentForRequester(GUILD, REQUESTER, 1)[0]?.id;
     assert.ok(id !== undefined);
     if (id === undefined) return;
-    h.builds.environments.delete(buildEnvironmentName(REQUESTER));
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
 
     const card = viewOf(await press(h, id, 'approve', APPROVER));
     assert.match(said(card), /needs a sponsor/u);
@@ -326,7 +327,7 @@ test('a retried build the REQUESTER paid for re-dispatches on their credentials,
     assert.equal((await commandOf(h, 'request retry').handle(invocation({ args: { id }, actorId: APPROVER }))).kind, 'view');
     assert.equal(h.repo.get(id)?.state, 'dispatching');
     await dispatchPass(h, id);
-    assert.equal(h.builds.signed.at(-1)?.['environmentName'], buildEnvironmentName(REQUESTER));
+    assert.equal(h.builds.signed.at(-1)?.['environmentName'], fakeEnvironmentName(REQUESTER));
   } finally {
     h.close();
   }
@@ -353,7 +354,7 @@ test('a sponsor whose credential vanished is released at Approve, so somebody el
     const id = await fileUnfunded(h);
     fund(h, SPONSOR);
     viewOf(await press(h, id, 'sponsor', SPONSOR));
-    h.builds.environments.delete(buildEnvironmentName(SPONSOR));
+    h.builds.environments.delete(fakeEnvironmentName(SPONSOR));
 
     const card = viewOf(await press(h, id, 'approve', APPROVER));
     assert.match(said(card), /needs a sponsor/u);
@@ -471,7 +472,7 @@ test('an expired sponsored request loses its sponsor when it is put back', async
 test('with requireOwnCredentials off, the server pays and there is nothing to sponsor', async () => {
   const h = harness({ requireOwnCredentials: false });
   try {
-    h.builds.environments.delete(buildEnvironmentName(REQUESTER));
+    h.builds.environments.delete(fakeEnvironmentName(REQUESTER));
     await requestForm(h).handle(submission());
     const id = h.repo.recentForRequester(GUILD, REQUESTER, 1)[0]?.id;
     assert.ok(id !== undefined);

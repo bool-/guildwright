@@ -25,6 +25,7 @@
  * test.
  */
 
+import type { UserEnvironments } from '#adapters/system/user-environments';
 import { createHmac } from 'node:crypto';
 import type { Octokit } from 'octokit';
 import { z } from 'zod';
@@ -515,6 +516,7 @@ export function createGithubBuilds(input: {
    */
   readonly workflowFile: WorkflowFile;
   readonly ref: GitRef;
+  readonly userEnvironments: UserEnvironments;
 }): GithubBuildsCore {
   const { octokit, clock } = input;
   const { owner, repo } = input.repo;
@@ -620,6 +622,8 @@ export function createGithubBuilds(input: {
      *  3. Nothing here can return a secret VALUE, because GitHub does not expose one. The
      *     response is names and timestamps.
      */
+    environmentFor: (userId) => input.userEnvironments.nameFor(userId),
+
     async environmentCredentials(environmentName: string): Promise<Result<EnvironmentCredentials, AppError>> {
       if (!isBuildEnvironmentName(environmentName)) {
         return Err(

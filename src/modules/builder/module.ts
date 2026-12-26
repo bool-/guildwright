@@ -40,7 +40,6 @@ import {
   SHARED_BUILD_ENVIRONMENT,
   actionsToken,
   agentBranchName,
-  buildEnvironmentName,
   buildIssueBody,
   fence,
   md,
@@ -1877,7 +1876,7 @@ export default defineModule({
               }
               // ONE derivation, used by both the MAC and the dispatch input below. They must be
               // byte-identical or the workflow's approval gate rejects every attempt.
-              const environmentName = buildEnvironmentName(payer.value);
+              const environmentName = payer.value === null ? SHARED_BUILD_ENVIRONMENT : gh.builds.environmentFor(payer.value);
               // The same rule for the model: one lookup, signed and dispatched.
               const model = buildModelId(storedBuildModel(row.model));
               // Billing attribution, written before the spend rather than inferred afterwards.
@@ -1971,7 +1970,7 @@ export default defineModule({
                   // so this is readable in the run title, the REST API and the job log. It names
                   // an environment; it is not a credential. What makes it unforgeable is that
                   // `approval_token` above signs it.
-                  environment_name: actionsToken.buildEnvironment(payer.value),
+                  environment_name: actionsToken.buildEnvironment(environmentName),
                   // Signed into `approval_token` too, and checked again by the workflow's own list.
                   model: actionsToken.enumOf(model, BUILD_MODEL_IDS),
                 },

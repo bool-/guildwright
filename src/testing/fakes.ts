@@ -27,6 +27,7 @@ import type {
   JobRequest,
   JobsPort,
   JobStats,
+  EnvironmentName,
   LoggerPort,
   PortRegistry,
   PrRef,
@@ -38,7 +39,7 @@ import type {
   SettingsPort,
   VersionPort,
 } from '#core/ports';
-import { UNKNOWN_BUILD, UNKNOWN_GITHUB_AUTH, isRepositoryVariableName, toRepositoryVariable } from '#core/ports';
+import { UNKNOWN_BUILD, UNKNOWN_GITHUB_AUTH, isRepositoryVariableName, toEnvironmentName, toRepositoryVariable } from '#core/ports';
 import { errors } from '#core/errors';
 import type { Secret } from '#core/secret';
 import type { BuildModel } from '#core/models';
@@ -560,6 +561,13 @@ export interface FakeBuilds extends BuildsPort {
   gateChecks: number;
 }
 
+/** The environment the fakes give a person: legal, predictable, and the same in both ports. */
+export function fakeEnvironmentName(userId: string): EnvironmentName {
+  const name = toEnvironmentName(`user-${userId.padStart(32, '0')}`);
+  if (!name.ok) throw new Error('fakeEnvironmentName: not a Discord user id');
+  return name.value;
+}
+
 export function fakeBuilds(): FakeBuilds {
   const dispatched: Readonly<Record<string, unknown>>[] = [];
   const signed: Readonly<Record<string, unknown>>[] = [];
@@ -664,6 +672,7 @@ export function fakeBuilds(): FakeBuilds {
       // `unset` is NOT an error and NOT a zero: the workflow's own literal default applies.
       return Ok(raw === undefined ? { kind: 'unset', name } : toRepositoryVariable(name, raw));
     },
+    environmentFor: fakeEnvironmentName,
     async environmentCredentials(environmentName) {
       const found = environments.get(environmentName);
       return Ok({
@@ -782,6 +791,7 @@ export function fakeSecrets(): FakeSecrets {
       queue.push(error);
       targeted.set(method, queue);
     },
+    environmentFor: fakeEnvironmentName,
     ensureEnvironment: async (env) => {
       const failure = nextFailure('ensureEnvironment');
       if (failure !== undefined) return Err(failure);
@@ -833,6 +843,16 @@ export function fakeSecrets(): FakeSecrets {
       destroy(env);
       names.delete(env);
       models.delete(env);
+      return Ok(existed);
+    },
+    deleteOldEnvironment: async (userId) => {
+      const failure = nextFailure('deleteOldEnvironment');
+      if (failure !== undefined) return Err(failure);
+      const env = `user-${userId}`;
+      const existed = environments.includes(env);
+      if (existed) cleared.push(env);
+      destroy(env);
+      names.delete(env);
       return Ok(existed);
     },
   };

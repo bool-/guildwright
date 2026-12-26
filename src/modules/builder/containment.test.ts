@@ -24,7 +24,7 @@ import { Ok } from '#core/result';
 import { toGitRef, toWorkflowFile, type CatalogPort } from '#core/ports';
 import type { View } from '#core/view';
 import { renderSafeMarkdown } from '#core/text';
-import { fakeClock, fakeLogger, fakeVersion } from '#testing/fakes';
+import { fakeEnvironmentName, fakeClock, fakeLogger, fakeVersion } from '#testing/fakes';
 import { stubFetch } from '#testing/http';
 import { createGithubAdapter, type GithubAdapter } from '#adapters/github/index';
 import { engineReference, fakeGithub, SHA_A, SHA_B, SHA_C, VERIFIER, WORKFLOW_PATH, type FakeGithub } from '#testing/fixtures/github-fake';
@@ -53,6 +53,7 @@ async function realGate(gh: FakeGithub): Promise<{ readonly adapter: GithubAdapt
     clock: fakeClock(),
     logger: fakeLogger(),
     approvalHmacKey: secret('k'.repeat(48)),
+    userEnvironments: { nameFor: fakeEnvironmentName },
     workflowFile: wf.value,
     ref: ref.value,
     allowPublicTargetRepo: false,

@@ -6,8 +6,7 @@
 import type { CommandOption } from '#core/module';
 import { Err, Ok, type Result } from '#core/result';
 import { errors, type AppError } from '#core/errors';
-import type { RequestId } from '#core/ids';
-import { buildEnvironmentName } from '#core/text';
+import type { RequestId, UserId } from '#core/ids';
 import { BUILD_MODELS, DEFAULT_BUILD_MODEL, parseBuildModel, type BuildModel } from '#core/models';
 import type { BuildsPort, LoggerPort } from '#core/ports';
 
@@ -53,11 +52,11 @@ export function chosenModel(entityId: string): Result<BuildModel | null, AppErro
  * request, and the approval card names the model either way.
  */
 export async function defaultModelOf(
-  builds: Pick<BuildsPort, 'defaultModel'>,
+  builds: Pick<BuildsPort, 'defaultModel' | 'environmentFor'>,
   logger: LoggerPort,
-  userId: string,
+  userId: UserId,
 ): Promise<Result<BuildModel, AppError>> {
-  const stored = await builds.defaultModel(buildEnvironmentName(userId));
+  const stored = await builds.defaultModel(builds.environmentFor(userId));
   if (stored.ok) return Ok(stored.value ?? DEFAULT_BUILD_MODEL);
   if (stored.error.retryable) return stored;
   logger.warn('cannot read default models; requests that name none build on the default', { code: stored.error.code });

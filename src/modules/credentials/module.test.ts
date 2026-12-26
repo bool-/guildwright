@@ -33,11 +33,10 @@ import type { Actor, CommandSpec, Invocation, Outcome, ProgressHandle, Space } f
 import type { Args, FormValues } from '#core/args';
 import { permissionRef } from '#core/policy';
 import type { FormSpec, View } from '#core/view';
-import { fakeAudit, fakeRecordingLogger, fakeRepoSet, fakeRepos, fakeScopedByKey, fakeSecrets, type FakeAudit, type FakeSecrets } from '#testing/fakes';
+import { fakeEnvironmentName, fakeAudit, fakeRecordingLogger, fakeRepoSet, fakeRepos, fakeScopedByKey, fakeSecrets, type FakeAudit, type FakeSecrets } from '#testing/fakes';
 import type { ReposPort, SecretsPort } from '#core/ports';
 import { createEventBus } from '#core/events';
 import credentialsModule from '#modules/credentials/module';
-import { userEnvironmentName } from '#core/ports/secrets';
 
 import { CredentialService, RepositoryCredentials } from '#modules/credentials/domain';
 import {
@@ -59,7 +58,7 @@ const USER = '111111111111111111' as UserId;
 const GUILD = '222222222222222222';
 
 /** The environment the integrated port keys on for USER. */
-const USER_ENV = (() => { const e = userEnvironmentName(USER); if (!e.ok) throw new Error('fixture'); return e.value; })();
+const USER_ENV = fakeEnvironmentName(USER);
 
 const OAUTH = `sk-ant-oat01-${'o'.repeat(95)}`;
 const API_KEY = `sk-ant-api03-${'a'.repeat(95)}`;
@@ -363,11 +362,7 @@ async function everySink(credential: string): Promise<{ haystack: string; audit:
   deleteFails.failOnce('deleteEnvironment', errors.upstream('github', 500, 'Try again in a minute.', 'delete failed'));
   collect(await new RepositoryCredentials(deleteFails, audit, ONE_REPO).clear(USER, GUILD));
 
-  // 6. A CORRUPT ACTOR, which fails before any port call - the branch that constructs an error
-  //    from a value the caller supplied.
-  collect(await new RepositoryCredentials(fakeSecrets(), audit, ONE_REPO).set('nope' as UserId, GUILD, userTextForTest(credential)));
-
-  // 7. WHICH REPOSITORY (RFC-001 PR 2.3): every new sentence, with the credential in hand - the
+  // 6. WHICH REPOSITORY (RFC-001 PR 2.3): every new sentence, with the credential in hand - the
   //    two modal intros, the per-repository views, and every routing refusal, the submitted ones
   //    included, since those are the arms that hold the credential when they refuse.
   const m = multi('main', { [GUILD]: 'events' });
@@ -428,8 +423,8 @@ test('the audit still says enough to answer "what happened"', async () => {
   // `supersededRemoved` records what happened to the OTHER credential kind: false when there was
   // none, true when a dead one was cleared, null when the removal itself failed. All three are
   // different answers to "why did my build authenticate with the wrong key?".
-  assert.deepEqual(audit.entries[0]?.detail, { secretName: 'ANTHROPIC_API_KEY', supersededRemoved: false, repo: ONE_REPO });
-  assert.deepEqual(audit.entries[1]?.detail, { secretName: 'CLAUDE_CODE_OAUTH_TOKEN', supersededRemoved: true, repo: ONE_REPO });
+  assert.deepEqual(audit.entries[0]?.detail, { secretName: 'ANTHROPIC_API_KEY', supersededRemoved: false, oldEnvironmentRemoved: false, repo: ONE_REPO });
+  assert.deepEqual(audit.entries[1]?.detail, { secretName: 'CLAUDE_CODE_OAUTH_TOKEN', supersededRemoved: true, oldEnvironmentRemoved: false, repo: ONE_REPO });
   assert.ok(
     audit.entries.some((e) => e.action === 'credentials.clear' && JSON.stringify(e.detail) === '{"existed":true,"repo":"o/r"}'),
     'a real removal must be distinguishable in the audit from a no-op one',
@@ -470,6 +465,47 @@ test('status reports NAMES and there is no method that could report a value', as
     [],
     'SecretsPort must stay write-only; GitHub cannot give a secret back and neither can we',
   );
+});
+
+/** Where releases before 4.0.0-beta.2 kept USER's credential. */
+const OLD_ENV = `user-${USER}`;
+
+test('set deletes the environment named after the Discord id, and writes nothing to it', async () => {
+  const { svc, secrets } = harness();
+  secrets.seed(OLD_ENV, 'ANTHROPIC_API_KEY');
+
+  const stored = await svc.set(USER, GUILD, userTextForTest(API_KEY));
+
+  assert.ok(stored.ok);
+  assert.deepEqual([...secrets.environments], [USER_ENV]);
+  assert.ok(!USER_ENV.startsWith(OLD_ENV));
+});
+
+test('set still succeeds when the old environment cannot be deleted', async () => {
+  const { svc, secrets } = harness();
+  secrets.seed(OLD_ENV, 'ANTHROPIC_API_KEY');
+  secrets.failOnce('deleteOldEnvironment', errors.upstream('github', 500, 'Try again in a minute.'));
+
+  assert.ok((await svc.set(USER, GUILD, userTextForTest(API_KEY))).ok);
+});
+
+test('clear forgets a credential that is only in the old environment', async () => {
+  const { svc, secrets } = harness();
+  secrets.seed(OLD_ENV, 'ANTHROPIC_API_KEY');
+
+  const cleared = await svc.clear(USER, GUILD);
+
+  assert.deepEqual(cleared, { ok: true, value: true });
+  assert.deepEqual([...secrets.environments], []);
+});
+
+test('clear does not claim success while the old copy may still be there', async () => {
+  const { svc, secrets } = harness();
+  secrets.seed(USER_ENV, 'ANTHROPIC_API_KEY');
+  secrets.seed(OLD_ENV, 'ANTHROPIC_API_KEY');
+  secrets.failOnce('deleteOldEnvironment', errors.upstream('github', 500, 'Try again in a minute.'));
+
+  assert.equal((await svc.clear(USER, GUILD)).ok, false);
 });
 
 test('status on a user with nothing stored is an empty list, not an error', async () => {
